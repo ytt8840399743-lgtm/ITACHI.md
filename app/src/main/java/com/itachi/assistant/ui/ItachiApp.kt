@@ -1,5 +1,8 @@
 package com.itachi.assistant.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,17 +12,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Memory
@@ -29,21 +38,28 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TaskAlt
-import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,14 +67,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.itachi.assistant.core.model.AssistantStatus
+import com.itachi.assistant.core.model.AssistantVisualState
 import com.itachi.assistant.core.model.AutonomyMode
 import com.itachi.assistant.core.model.MemoryCategory
 import com.itachi.assistant.core.model.ProviderConfig
@@ -82,64 +106,71 @@ private enum class ItachiTab(val label: String, val icon: ImageVector) {
 
 @Composable
 fun ItachiApp(viewModel: ItachiViewModel) {
-    var selectedTab by remember { mutableStateOf(ItachiTab.CHAT) }
+    var selectedTabName by rememberSaveable { mutableStateOf(ItachiTab.CHAT.name) }
+    val selectedTab = remember(selectedTabName) { ItachiTab.valueOf(selectedTabName) }
+
     val visualState by viewModel.visualState.collectAsState()
+    val assistantStatus by viewModel.assistantStatus.collectAsState()
+    val statusMessage by viewModel.statusMessage.collectAsState()
     val emergencyStopped by viewModel.emergencyStopped.collectAsState()
     val activeProvider by viewModel.activeProviderLabel.collectAsState()
+
+    val effectiveVisualState = when {
+        emergencyStopped -> AssistantVisualState.STOPPED
+        visualState == AssistantVisualState.THINKING -> AssistantVisualState.THINKING
+        assistantStatus == AssistantStatus.PROCESSING -> AssistantVisualState.PROCESSING
+        assistantStatus == AssistantStatus.ERROR -> AssistantVisualState.ERROR
+        assistantStatus == AssistantStatus.ONLINE -> AssistantVisualState.ONLINE
+        assistantStatus == AssistantStatus.OFFLINE -> AssistantVisualState.OFFLINE
+        else -> AssistantVisualState.IDLE
+    }
 
     Scaffold(
         containerColor = ItachiColors.Background,
         topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ItachiColors.Surface)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SharinganOrb(state = visualState, size = 44.dp)
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "ITACHI",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = ItachiColors.TextPrimary
-                    )
-                    Text(
-                        text = if (emergencyStopped) "STOPPED · Emergency Halt" else "${visualState.name} · $activeProvider",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (emergencyStopped) ItachiColors.Warning else ItachiColors.TextSecondary,
-                        maxLines = 1
-                    )
+            AssistantStatusHeader(
+                visualState = effectiveVisualState,
+                status = assistantStatus,
+                statusMessage = statusMessage,
+                activeProvider = activeProvider,
+                emergencyStopped = emergencyStopped,
+                onToggleEmergencyStop = {
+                    if (emergencyStopped) viewModel.resetEmergencyStop()
+                    else viewModel.triggerEmergencyStop()
                 }
-                Button(
-                    onClick = {
-                        if (emergencyStopped) viewModel.resetEmergencyStop()
-                        else viewModel.triggerEmergencyStop()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (emergencyStopped) ItachiColors.Success else ItachiColors.Crimson
-                    ),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (emergencyStopped) Icons.Default.PlayArrow else Icons.Default.Stop,
-                        contentDescription = if (emergencyStopped) "Resume" else "Emergency Stop"
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (emergencyStopped) "Resume" else "Stop")
-                }
-            }
+            )
         },
         bottomBar = {
-            NavigationBar(containerColor = ItachiColors.Surface) {
+            NavigationBar(
+                containerColor = ItachiColors.Surface,
+                tonalElevation = 0.dp,
+                modifier = Modifier.navigationBarsPadding()
+            ) {
                 ItachiTab.entries.forEach { tab ->
+                    val selected = selectedTab == tab
                     NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
+                        selected = selected,
+                        onClick = { selectedTabName = tab.name },
+                        icon = {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = ItachiColors.PurpleSoft,
+                            selectedTextColor = ItachiColors.PurpleSoft,
+                            indicatorColor = ItachiColors.PurpleAccent.copy(alpha = 0.22f),
+                            unselectedIconColor = ItachiColors.TextMuted,
+                            unselectedTextColor = ItachiColors.TextMuted
+                        )
                     )
                 }
             }
@@ -149,23 +180,129 @@ fun ItachiApp(viewModel: ItachiViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
         ) {
-            when (selectedTab) {
-                ItachiTab.CHAT -> ChatScreen(viewModel)
-                ItachiTab.MEMORY -> MemoryScreen(viewModel)
-                ItachiTab.TASKS -> TasksScreen(viewModel)
-                ItachiTab.SETTINGS -> SettingsScreen(viewModel)
-                ItachiTab.AUDIT -> AuditScreen(viewModel)
+            Crossfade(
+                targetState = selectedTab,
+                animationSpec = tween(durationMillis = 180),
+                label = "tab_crossfade"
+            ) { tab ->
+                when (tab) {
+                    ItachiTab.CHAT -> ChatScreen(viewModel, effectiveVisualState, assistantStatus, statusMessage, emergencyStopped)
+                    ItachiTab.MEMORY -> MemoryScreen(viewModel)
+                    ItachiTab.TASKS -> TasksScreen(viewModel)
+                    ItachiTab.SETTINGS -> SettingsScreen(viewModel)
+                    ItachiTab.AUDIT -> AuditScreen(viewModel)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ChatScreen(viewModel: ItachiViewModel) {
+private fun AssistantStatusHeader(
+    visualState: AssistantVisualState,
+    status: AssistantStatus,
+    statusMessage: String,
+    activeProvider: String,
+    emergencyStopped: Boolean,
+    onToggleEmergencyStop: () -> Unit
+) {
+    val dotColor = when {
+        emergencyStopped -> ItachiColors.Warning
+        status == AssistantStatus.ONLINE -> ItachiColors.Success
+        status == AssistantStatus.THINKING || status == AssistantStatus.PROCESSING -> ItachiColors.CrimsonGlow
+        status == AssistantStatus.ERROR -> ItachiColors.Error
+        status == AssistantStatus.OFFLINE -> ItachiColors.Offline
+        else -> ItachiColors.PurpleSoft
+    }
+
+    Surface(
+        color = ItachiColors.Surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SharinganOrb(state = visualState, size = 44.dp)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "ITACHI",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = ItachiColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (emergencyStopped) "STOPPED" else status.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = dotColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = if (emergencyStopped) "Emergency halt active · INR 0" else "$activeProvider · $statusMessage",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ItachiColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = onToggleEmergencyStop,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (emergencyStopped) ItachiColors.Success else ItachiColors.Crimson
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.semantics {
+                        contentDescription = if (emergencyStopped) "Resume ITACHI" else "Emergency Stop ITACHI"
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (emergencyStopped) Icons.Default.PlayArrow else Icons.Default.Stop,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (emergencyStopped) "Resume" else "Stop",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+            HorizontalDivider(color = ItachiColors.Outline.copy(alpha = 0.7f), thickness = 1.dp)
+        }
+    }
+}
+
+@Composable
+private fun ChatScreen(
+    viewModel: ItachiViewModel,
+    visualState: AssistantVisualState,
+    status: AssistantStatus,
+    statusMessage: String,
+    emergencyStopped: Boolean
+) {
     val messages by viewModel.messages.collectAsState()
-    var input by remember { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val isBusy = status == AssistantStatus.THINKING || status == AssistantStatus.PROCESSING
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -179,41 +316,147 @@ private fun ChatScreen(viewModel: ItachiViewModel) {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "hero_orb_header") {
+                SharinganHeroCard(
+                    visualState = visualState,
+                    status = status,
+                    statusMessage = statusMessage,
+                    emergencyStopped = emergencyStopped
+                )
+            }
             items(messages, key = { it.id }) { msg ->
                 MessageBubble(msg)
             }
+            if (isBusy) {
+                item(key = "thinking_indicator") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = ItachiColors.CrimsonGlow
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${status.name}...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ItachiColors.TextSecondary
+                        )
+                    }
+                }
+            }
         }
 
-        Row(
+        Surface(color = ItachiColors.Surface) {
+            Column {
+                HorizontalDivider(color = ItachiColors.Outline.copy(alpha = 0.7f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        placeholder = {
+                            Text(
+                                text = if (emergencyStopped) "Emergency stop active — tap Resume"
+                                else "Ask ITACHI or type `remember ...`",
+                                color = ItachiColors.TextMuted
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        singleLine = false,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = itachiTextFieldColors()
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = {
+                            val toSend = input.trim()
+                            if (toSend.isNotEmpty()) {
+                                input = ""
+                                viewModel.sendMessage(toSend)
+                            }
+                        },
+                        enabled = input.isNotBlank() && !isBusy,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (input.isNotBlank() && !isBusy) ItachiColors.Crimson
+                                else ItachiColors.SurfaceVariant
+                            )
+                            .semantics { contentDescription = "Send message" }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            tint = if (input.isNotBlank() && !isBusy) Color.White else ItachiColors.TextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharinganHeroCard(
+    visualState: AssistantVisualState,
+    status: AssistantStatus,
+    statusMessage: String,
+    emergencyStopped: Boolean
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, ItachiColors.Outline),
+        colors = CardDefaults.cardColors(containerColor = ItachiColors.Surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ItachiColors.Surface)
-                .padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            ItachiColors.Crimson.copy(alpha = 0.08f),
+                            ItachiColors.Surface
+                        )
+                    )
+                )
+                .padding(vertical = 18.dp, horizontal = 16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                placeholder = { Text("Ask ITACHI or type `remember ...`") },
-                modifier = Modifier.weight(1f),
-                singleLine = false,
-                maxLines = 4
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            IconButton(
-                onClick = {
-                    val toSend = input
-                    input = ""
-                    viewModel.sendMessage(toSend)
-                }
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Send",
-                    tint = ItachiColors.CrimsonGlow
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                SharinganOrb(state = visualState, size = 86.dp)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (emergencyStopped) "SYSTEM HALTED" else "STATE · ${status.name}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = when {
+                        emergencyStopped -> ItachiColors.Warning
+                        status == AssistantStatus.ONLINE -> ItachiColors.Success
+                        status == AssistantStatus.ERROR -> ItachiColors.Error
+                        status == AssistantStatus.THINKING || status == AssistantStatus.PROCESSING -> ItachiColors.CrimsonGlow
+                        else -> ItachiColors.TextSecondary
+                    }
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ItachiColors.TextSecondary
                 )
             }
         }
@@ -229,9 +472,18 @@ private fun MessageBubble(msg: ChatMessageEntity) {
     ) {
         Card(
             colors = CardDefaults.cardColors(
-                containerColor = if (isUser) ItachiColors.Crimson.copy(alpha = 0.25f) else ItachiColors.SurfaceVariant
+                containerColor = if (isUser) ItachiColors.Crimson.copy(alpha = 0.24f) else ItachiColors.SurfaceVariant
             ),
-            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(
+                1.dp,
+                if (isUser) ItachiColors.Crimson.copy(alpha = 0.45f) else ItachiColors.Outline
+            ),
+            shape = RoundedCornerShape(
+                topStart = 14.dp,
+                topEnd = 14.dp,
+                bottomStart = if (isUser) 14.dp else 4.dp,
+                bottomEnd = if (isUser) 4.dp else 14.dp
+            ),
             modifier = Modifier.fillMaxWidth(0.9f)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
@@ -240,10 +492,10 @@ private fun MessageBubble(msg: ChatMessageEntity) {
                     color = ItachiColors.TextPrimary,
                     style = MaterialTheme.typography.bodyMedium
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = msg.provider,
-                    color = ItachiColors.TextSecondary,
+                    color = ItachiColors.TextMuted,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
@@ -254,32 +506,60 @@ private fun MessageBubble(msg: ChatMessageEntity) {
 @Composable
 private fun MemoryScreen(viewModel: ItachiViewModel) {
     val memories by viewModel.memories.collectAsState()
-    var newNote by remember { mutableStateOf("") }
+    var newNote by rememberSaveable { mutableStateOf("") }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .padding(14.dp)
     ) {
+        Text("Personal Memory", style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            "Stored locally in encrypted-excluded Room database. Persists across app restarts.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(modifier = Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = newNote,
                 onValueChange = { newNote = it },
-                label = { Text("Add persistent memory") },
-                modifier = Modifier.weight(1f)
+                label = { Text("Save a new memory") },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                colors = itachiTextFieldColors()
             )
             Spacer(modifier = Modifier.width(8.dp))
-            IconButton(onClick = {
-                viewModel.addMemory(newNote, MemoryCategory.NOTE)
-                newNote = ""
-            }) {
-                Icon(Icons.Default.Add, contentDescription = "Save memory", tint = ItachiColors.CrimsonGlow)
+            IconButton(
+                onClick = {
+                    val trimmed = newNote.trim()
+                    if (trimmed.isNotEmpty()) {
+                        viewModel.addMemory(trimmed, MemoryCategory.NOTE)
+                        newNote = ""
+                    }
+                },
+                enabled = newNote.isNotBlank(),
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(if (newNote.isNotBlank()) ItachiColors.Crimson else ItachiColors.SurfaceVariant)
+                    .semantics { contentDescription = "Save memory" }
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(memories, key = { it.id }) { mem ->
-                MemoryCard(mem, onDelete = { viewModel.deleteMemory(mem.id) })
+        Spacer(modifier = Modifier.height(14.dp))
+        if (memories.isEmpty()) {
+            EmptyStateCard(
+                icon = Icons.Default.Memory,
+                title = "No memories saved yet",
+                description = "Add a note above or type `remember <fact>` in Chat. Memories remain available after restarting ITACHI."
+            )
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(memories, key = { it.id }) { mem ->
+                    MemoryCard(mem, onDelete = { viewModel.deleteMemory(mem.id) })
+                }
             }
         }
     }
@@ -289,6 +569,8 @@ private fun MemoryScreen(viewModel: ItachiViewModel) {
 private fun MemoryCard(mem: MemoryEntity, onDelete: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = ItachiColors.SurfaceVariant),
+        border = BorderStroke(1.dp, ItachiColors.Outline),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -296,11 +578,22 @@ private fun MemoryCard(mem: MemoryEntity, onDelete: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(mem.category, style = MaterialTheme.typography.labelSmall, color = ItachiColors.CrimsonGlow)
+                Text(
+                    text = mem.category,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ItachiColors.CrimsonGlow,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(mem.text, style = MaterialTheme.typography.bodyMedium, color = ItachiColors.TextPrimary)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(mem.updatedAtIso, style = MaterialTheme.typography.labelSmall, color = ItachiColors.TextMuted)
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ItachiColors.TextSecondary)
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.semantics { contentDescription = "Delete memory" }
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = null, tint = ItachiColors.TextSecondary)
             }
         }
     }
@@ -309,36 +602,94 @@ private fun MemoryCard(mem: MemoryEntity, onDelete: () -> Unit) {
 @Composable
 private fun TasksScreen(viewModel: ItachiViewModel) {
     val tasks by viewModel.tasks.collectAsState()
-    var newTask by remember { mutableStateOf("") }
+    var newTask by rememberSaveable { mutableStateOf("") }
+
+    val pendingTasks = remember(tasks) { tasks.filter { it.state != TaskState.SUCCEEDED.name } }
+    val completedTasks = remember(tasks) { tasks.filter { it.state == TaskState.SUCCEEDED.name } }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .padding(14.dp)
     ) {
+        Text("Tasks", style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            "Saved locally in Room database. Pending and completed tasks persist across restarts.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(modifier = Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = newTask,
                 onValueChange = { newTask = it },
-                label = { Text("Add task") },
-                modifier = Modifier.weight(1f)
+                label = { Text("Add a new task") },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                colors = itachiTextFieldColors()
             )
             Spacer(modifier = Modifier.width(8.dp))
-            IconButton(onClick = {
-                viewModel.addTask(newTask)
-                newTask = ""
-            }) {
-                Icon(Icons.Default.Add, contentDescription = "Add task", tint = ItachiColors.CrimsonGlow)
+            IconButton(
+                onClick = {
+                    val trimmed = newTask.trim()
+                    if (trimmed.isNotEmpty()) {
+                        viewModel.addTask(trimmed)
+                        newTask = ""
+                    }
+                },
+                enabled = newTask.isNotBlank(),
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(if (newTask.isNotBlank()) ItachiColors.Crimson else ItachiColors.SurfaceVariant)
+                    .semantics { contentDescription = "Add task" }
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(tasks, key = { it.id }) { task ->
-                TaskCard(
-                    task = task,
-                    onToggle = { viewModel.toggleTaskDone(task) },
-                    onDelete = { viewModel.deleteTask(task.id) }
-                )
+        Spacer(modifier = Modifier.height(14.dp))
+        if (tasks.isEmpty()) {
+            EmptyStateCard(
+                icon = Icons.Default.TaskAlt,
+                title = "No tasks yet",
+                description = "Add a task above or type `add task <title>` in Chat to start tracking your work."
+            )
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (pendingTasks.isNotEmpty()) {
+                    item(key = "header_pending") {
+                        Text(
+                            text = "PENDING (${pendingTasks.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ItachiColors.PurpleSoft,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(pendingTasks, key = { it.id }) { task ->
+                        TaskCard(
+                            task = task,
+                            onToggle = { viewModel.toggleTaskDone(task) },
+                            onDelete = { viewModel.deleteTask(task.id) }
+                        )
+                    }
+                }
+                if (completedTasks.isNotEmpty()) {
+                    item(key = "header_completed") {
+                        Text(
+                            text = "COMPLETED (${completedTasks.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ItachiColors.Success,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(completedTasks, key = { it.id }) { task ->
+                        TaskCard(
+                            task = task,
+                            onToggle = { viewModel.toggleTaskDone(task) },
+                            onDelete = { viewModel.deleteTask(task.id) }
+                        )
+                    }
+                }
             }
         }
     }
@@ -348,26 +699,46 @@ private fun TasksScreen(viewModel: ItachiViewModel) {
 private fun TaskCard(task: TaskEntity, onToggle: () -> Unit, onDelete: () -> Unit) {
     val done = task.state == TaskState.SUCCEEDED.name
     Card(
-        colors = CardDefaults.cardColors(containerColor = ItachiColors.SurfaceVariant),
+        colors = CardDefaults.cardColors(
+            containerColor = if (done) ItachiColors.Surface else ItachiColors.SurfaceVariant
+        ),
+        border = BorderStroke(1.dp, if (done) ItachiColors.Success.copy(alpha = 0.3f) else ItachiColors.Outline),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onToggle) {
+            IconButton(
+                onClick = onToggle,
+                modifier = Modifier.semantics {
+                    contentDescription = if (done) "Mark task pending" else "Mark task completed"
+                }
+            ) {
                 Icon(
                     imageVector = if (done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                    contentDescription = "Toggle task",
+                    contentDescription = null,
                     tint = if (done) ItachiColors.Success else ItachiColors.TextSecondary
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(task.title, color = ItachiColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                Text("${task.state} · ${task.priority}", color = ItachiColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = task.title,
+                    color = if (done) ItachiColors.TextSecondary else ItachiColors.TextPrimary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "${task.state} · ${task.priority}",
+                    color = ItachiColors.TextMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ItachiColors.TextSecondary)
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.semantics { contentDescription = "Delete task" }
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = null, tint = ItachiColors.TextSecondary)
             }
         }
     }
@@ -378,21 +749,38 @@ private fun SettingsScreen(viewModel: ItachiViewModel) {
     val configs by viewModel.providerConfigs.collectAsState()
     val autonomyMode by viewModel.autonomyMode.collectAsState()
     val language by viewModel.voiceLanguage.collectAsState()
+    val auditEvents by viewModel.auditEvents.collectAsState()
+
+    val latestProviderErrors = remember(auditEvents) {
+        auditEvents
+            .filter { it.action == "provider.fallback" && it.result == "FAILED" }
+            .associate { it.target to it.evidence }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Text("Settings & Security", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "API keys are encrypted on-device with Android Keystore. Spending limit is locked to INR 0.",
+            style = MaterialTheme.typography.bodySmall
+        )
+
         Text("Language", style = MaterialTheme.typography.titleSmall, color = ItachiColors.TextPrimary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             VoiceLanguage.entries.forEach { lang ->
                 FilterChip(
                     selected = language == lang,
                     onClick = { viewModel.setVoiceLanguage(lang) },
-                    label = { Text(lang.name) }
+                    label = { Text(lang.name) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ItachiColors.PurpleAccent.copy(alpha = 0.25f),
+                        selectedLabelColor = ItachiColors.PurpleSoft
+                    )
                 )
             }
         }
@@ -403,11 +791,16 @@ private fun SettingsScreen(viewModel: ItachiViewModel) {
                 FilterChip(
                     selected = autonomyMode == mode,
                     onClick = { viewModel.setAutonomyMode(mode) },
-                    label = { Text(mode.name) }
+                    label = { Text(mode.name) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ItachiColors.PurpleAccent.copy(alpha = 0.25f),
+                        selectedLabelColor = ItachiColors.PurpleSoft
+                    )
                 )
             }
         }
 
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             "AI Providers (INR 0 Free Tier Only)",
             style = MaterialTheme.typography.titleSmall,
@@ -415,14 +808,20 @@ private fun SettingsScreen(viewModel: ItachiViewModel) {
         )
         listOf(ProviderId.GEMINI, ProviderId.GROQ, ProviderId.OPENROUTER).forEach { id ->
             val current = configs[id] ?: return@forEach
-            ProviderConfigCard(current, onSave = { viewModel.saveProviderConfig(it) })
+            ProviderConfigCard(
+                config = current,
+                lastError = latestProviderErrors[id.name],
+                onSave = { viewModel.saveProviderConfig(it) }
+            )
         }
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
 @Composable
 private fun ProviderConfigCard(
     config: ProviderConfig,
+    lastError: String?,
     onSave: (ProviderConfig) -> Unit
 ) {
     var apiKey by remember(config.providerId) { mutableStateOf(config.apiKey) }
@@ -430,40 +829,85 @@ private fun ProviderConfigCard(
     var enabled by remember(config.providerId) { mutableStateOf(config.enabled) }
     var freeConfirmed by remember(config.providerId) { mutableStateOf(config.freeTierConfirmed) }
 
+    val (statusLabel, statusColor) = when {
+        !config.enabled -> "Disabled" to ItachiColors.Offline
+        config.apiKey.isBlank() || !config.freeTierConfirmed -> "Not configured" to ItachiColors.Warning
+        lastError != null -> "Error" to ItachiColors.Error
+        else -> "Configured" to ItachiColors.Success
+    }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = ItachiColors.SurfaceVariant),
+        border = BorderStroke(1.dp, ItachiColors.Outline),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    config.providerId.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = ItachiColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        config.providerId.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ItachiColors.TextPrimary
+                    )
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { enabled = it },
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = ItachiColors.Crimson,
+                        checkedThumbColor = Color.White
+                    ),
+                    modifier = Modifier.semantics {
+                        contentDescription = "Enable ${config.providerId.displayName}"
+                    }
                 )
-                Switch(checked = enabled, onCheckedChange = { enabled = it })
+            }
+            if (lastError != null && config.enabled && config.apiKey.isNotBlank()) {
+                Text(
+                    text = "Last error: ${lastError.take(140)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ItachiColors.Error
+                )
             }
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
-                label = { Text("API Key (stored encrypted on device)") },
+                label = { Text("API Key (encrypted on device)") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                colors = itachiTextFieldColors()
             )
             OutlinedTextField(
                 value = model,
-                onValueChange = {},
-                label = { Text("Verified free-tier model (locked)") },
+                onValueChange = { model = it },
+                label = {
+                    Text(
+                        if (config.providerId == ProviderId.OPENROUTER) "Model (free ID required)"
+                        else "Model ID"
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                readOnly = true
+                shape = RoundedCornerShape(10.dp),
+                colors = itachiTextFieldColors()
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = freeConfirmed, onCheckedChange = { freeConfirmed = it })
+                Checkbox(
+                    checked = freeConfirmed,
+                    onCheckedChange = { freeConfirmed = it },
+                    colors = CheckboxDefaults.colors(checkedColor = ItachiColors.Crimson)
+                )
                 Text(
-                    "I confirm this key and project use only no-cost API access (INR 0)",
+                    "I confirm this key uses free tier only (INR 0 cap)",
                     style = MaterialTheme.typography.bodySmall,
                     color = ItachiColors.TextSecondary
                 )
@@ -479,7 +923,8 @@ private fun ProviderConfigCard(
                         )
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = ItachiColors.Crimson)
+                colors = ButtonDefaults.buttonColors(containerColor = ItachiColors.Crimson),
+                shape = RoundedCornerShape(10.dp)
             ) {
                 Text("Save ${config.providerId.name}")
             }
@@ -490,14 +935,31 @@ private fun ProviderConfigCard(
 @Composable
 private fun AuditScreen(viewModel: ItachiViewModel) {
     val events by viewModel.auditEvents.collectAsState()
-    LazyColumn(
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(14.dp)
     ) {
-        items(events, key = { it.id }) { ev ->
-            AuditCard(ev)
+        Text("Safety Audit Log", style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            "Records provider routing, fallbacks, Guardian blocks, and local actions.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        if (events.isEmpty()) {
+            EmptyStateCard(
+                icon = Icons.Default.Security,
+                title = "No audit events yet",
+                description = "Safety decisions, provider fallbacks, and memory/task actions will appear here automatically."
+            )
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(events, key = { it.id }) { ev ->
+                    AuditCard(ev)
+                }
+            }
         }
     }
 }
@@ -507,20 +969,88 @@ private fun AuditCard(ev: AuditEventEntity) {
     val badgeColor: Color = when (ev.result) {
         "SUCCESS" -> ItachiColors.Success
         "BLOCKED", "DENIED" -> ItachiColors.Warning
-        "FAILED" -> ItachiColors.CrimsonGlow
+        "FAILED" -> ItachiColors.Error
         else -> ItachiColors.TextSecondary
     }
     Card(
         colors = CardDefaults.cardColors(containerColor = ItachiColors.SurfaceVariant),
+        border = BorderStroke(1.dp, ItachiColors.Outline),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(ev.action, color = ItachiColors.TextPrimary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                Text(ev.result, color = badgeColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    ev.action,
+                    color = ItachiColors.TextPrimary,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(badgeColor.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        ev.result,
+                        color = badgeColor,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
+            Spacer(modifier = Modifier.height(4.dp))
             Text(ev.evidence, color = ItachiColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-            Text("${ev.createdAtIso} · ${ev.target}", color = ItachiColors.TextSecondary.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "${ev.createdAtIso} · ${ev.target}",
+                color = ItachiColors.TextMuted,
+                style = MaterialTheme.typography.labelSmall
+            )
         }
     }
 }
+
+@Composable
+private fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    description: String
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ItachiColors.Surface),
+        border = BorderStroke(1.dp, ItachiColors.Outline),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = ItachiColors.PurpleSoft,
+                modifier = Modifier.size(34.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = ItachiColors.TextPrimary)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(description, style = MaterialTheme.typography.bodySmall, color = ItachiColors.TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun itachiTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = ItachiColors.CrimsonGlow,
+    unfocusedBorderColor = ItachiColors.Outline,
+    focusedLabelColor = ItachiColors.CrimsonGlow,
+    unfocusedLabelColor = ItachiColors.TextMuted,
+    cursorColor = ItachiColors.CrimsonGlow,
+    focusedTextColor = ItachiColors.TextPrimary,
+    unfocusedTextColor = ItachiColors.TextPrimary
+)

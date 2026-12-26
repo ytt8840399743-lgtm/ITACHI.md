@@ -4,10 +4,24 @@ enum class AssistantVisualState {
     IDLE,
     LISTENING,
     THINKING,
+    PROCESSING,
     SPEAKING,
     OBSERVING,
     WAITING_APPROVAL,
+    ONLINE,
+    OFFLINE,
+    ERROR,
     STOPPED
+}
+
+/** High-level assistant status shown in the UI header. Must reflect real app/provider state. */
+enum class AssistantStatus {
+    IDLE,
+    THINKING,
+    PROCESSING,
+    ONLINE,
+    OFFLINE,
+    ERROR
 }
 
 enum class TaskState {
