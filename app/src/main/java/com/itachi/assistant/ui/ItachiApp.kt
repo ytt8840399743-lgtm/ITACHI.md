@@ -1102,11 +1102,15 @@ private fun AuditScreen(viewModel: ItachiViewModel) {
             .fillMaxSize()
             .padding(14.dp)
     ) {
-        Text("Safety Audit Log", style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Safety Audit Log", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            StatusPill("${events.size} EVENTS", ItachiColors.PurpleSoft)
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             "Records provider routing, fallbacks, Guardian blocks, and local actions.",
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodySmall,
+            color = ItachiColors.TextSecondary
         )
         Spacer(modifier = Modifier.height(12.dp))
         if (events.isEmpty()) {
