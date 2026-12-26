@@ -1,5 +1,14 @@
 package com.itachi.assistant.core.model
 
+enum class AssistantStatus {
+    IDLE,
+    THINKING,
+    PROCESSING,
+    ONLINE,
+    OFFLINE,
+    ERROR
+}
+
 enum class AssistantVisualState {
     IDLE,
     LISTENING,

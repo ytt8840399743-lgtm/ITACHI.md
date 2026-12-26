@@ -11,6 +11,7 @@ import com.itachi.assistant.core.commands.LocalCommandParser
 import com.itachi.assistant.core.guardian.Guardian
 import com.itachi.assistant.core.model.ActionKind
 import com.itachi.assistant.core.model.ActionProposal
+import com.itachi.assistant.core.model.AssistantStatus
 import com.itachi.assistant.core.model.AssistantVisualState
 import com.itachi.assistant.core.model.AuditResult
 import com.itachi.assistant.core.model.AutonomyMode
@@ -55,6 +56,12 @@ class ItachiViewModel(
     private val _visualState = MutableStateFlow(AssistantVisualState.IDLE)
     val visualState: StateFlow<AssistantVisualState> = _visualState.asStateFlow()
 
+    private val _assistantStatus = MutableStateFlow(AssistantStatus.IDLE)
+    val assistantStatus: StateFlow<AssistantStatus> = _assistantStatus.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow("Ready (offline local mode)")
+    val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
+
     private val _emergencyStopped = MutableStateFlow(guardian.isEmergencyStopped())
     val emergencyStopped: StateFlow<Boolean> = _emergencyStopped.asStateFlow()
 
@@ -85,6 +92,35 @@ class ItachiViewModel(
     private fun loadProviderConfigs(): Map<ProviderId, ProviderConfig> =
         ProviderId.entries.associateWith { keyStore.getProviderConfig(it) }
 
+    private fun hasConfiguredCloudProvider(): Boolean =
+        _providerConfigs.value.values.any {
+            it.providerId != ProviderId.OFFLINE && it.enabled && it.freeTierConfirmed && it.apiKey.isNotBlank()
+        }
+
+    private fun refreshStatusAfterIdle(lastError: String? = null) {
+        if (guardian.isEmergencyStopped()) {
+            _assistantStatus.value = AssistantStatus.OFFLINE
+            _statusMessage.value = "Emergency stop active"
+            _visualState.value = AssistantVisualState.STOPPED
+            return
+        }
+        if (lastError != null) {
+            _assistantStatus.value = AssistantStatus.ERROR
+            _statusMessage.value = lastError
+            _visualState.value = AssistantVisualState.IDLE
+            return
+        }
+        if (hasConfiguredCloudProvider()) {
+            _assistantStatus.value = AssistantStatus.ONLINE
+            _statusMessage.value = "Cloud provider configured (free tier)"
+        } else {
+            // Honest state: no cloud provider available/configured; local offline engine still works.
+            _assistantStatus.value = AssistantStatus.OFFLINE
+            _statusMessage.value = "Offline local mode (no cloud provider configured)"
+        }
+        _visualState.value = AssistantVisualState.IDLE
+    }
+
     fun sendMessage(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
@@ -106,6 +142,8 @@ class ItachiViewModel(
                     return@launch
                 }
                 is LocalCommand.Status -> {
+                    _assistantStatus.value = AssistantStatus.PROCESSING
+                    _statusMessage.value = "Collecting local status"
                     val memCount = repository.getRecentMemories(100).size
                     val activeTasks = repository.getActiveTasks().size
                     val configured = _providerConfigs.value.values
@@ -123,6 +161,7 @@ class ItachiViewModel(
                         append("• Active Cloud Providers: $configured")
                     }
                     repository.addMessage("assistant", reply, "Guardian")
+                    refreshStatusAfterIdle()
                     return@launch
                 }
                 is LocalCommand.Help -> {
@@ -137,6 +176,7 @@ class ItachiViewModel(
                         append("Any other message is routed to your configured free-tier AI provider (Gemini → Groq → OpenRouter `:free` → Offline).")
                     }
                     repository.addMessage("assistant", helpText, ProviderId.OFFLINE.displayName)
+                    refreshStatusAfterIdle()
                     return@launch
                 }
                 is LocalCommand.ListMemories -> {
@@ -147,6 +187,7 @@ class ItachiViewModel(
                         "Saved memories (${list.size}):\n" + list.joinToString("\n") { "• [${it.category}] ${it.text}" }
                     }
                     repository.addMessage("assistant", reply, "Room Memory")
+                    refreshStatusAfterIdle()
                     return@launch
                 }
                 is LocalCommand.ListTasks -> {
@@ -157,6 +198,7 @@ class ItachiViewModel(
                         "Active tasks (${list.size}):\n" + list.joinToString("\n") { "• [${it.state}] ${it.title}" }
                     }
                     repository.addMessage("assistant", reply, "Room Tasks")
+                    refreshStatusAfterIdle()
                     return@launch
                 }
                 is LocalCommand.Remember -> {
@@ -184,6 +226,7 @@ class ItachiViewModel(
                             repository.addMessage("assistant", "Approval needed (${_autonomyMode.value.name} mode): ${decision.reason}", "Guardian")
                         }
                     }
+                    refreshStatusAfterIdle()
                     return@launch
                 }
                 is LocalCommand.AddTask -> {
@@ -211,6 +254,7 @@ class ItachiViewModel(
                             repository.addMessage("assistant", "Approval needed (${_autonomyMode.value.name} mode): ${decision.reason}", "Guardian")
                         }
                     }
+                    refreshStatusAfterIdle()
                     return@launch
                 }
                 LocalCommand.None -> Unit
@@ -230,10 +274,13 @@ class ItachiViewModel(
             if (decision is PermissionDecision.Denied) {
                 repository.logAudit(correlationId, "provider.call", "ai_router", AuditResult.DENIED, decision.reason)
                 repository.addMessage("assistant", decision.reason, "Guardian")
+                refreshStatusAfterIdle(lastError = decision.reason)
                 return@launch
             }
 
             _visualState.value = AssistantVisualState.THINKING
+            _assistantStatus.value = AssistantStatus.THINKING
+            _statusMessage.value = "Routing request"
             try {
                 val recentMemories = repository.getRecentMemories(8)
                 val recentHistory = repository.getRecentMessages(8)
@@ -251,6 +298,9 @@ class ItachiViewModel(
                         recentMemories.forEach { append("- [${it.category}] ${it.text}\n") }
                     }
                 }
+
+                _assistantStatus.value = AssistantStatus.PROCESSING
+                _statusMessage.value = "Waiting for provider response"
 
                 val response = router.route(
                     request = AiRequest(
@@ -284,11 +334,41 @@ class ItachiViewModel(
                     result = AuditResult.SUCCESS,
                     evidence = "Responded using ${response.model}"
                 )
-            } finally {
-                _visualState.value = if (guardian.isEmergencyStopped()) {
-                    AssistantVisualState.STOPPED
+
+                // Reflect real outcome: offline fallback means no cloud provider was actually used.
+                if (response.providerId == ProviderId.OFFLINE) {
+                    val hadCloudConfigured = hasConfiguredCloudProvider()
+                    if (hadCloudConfigured) {
+                        refreshStatusAfterIdle(lastError = "Cloud providers failed; offline fallback used")
+                    } else {
+                        _assistantStatus.value = AssistantStatus.OFFLINE
+                        _statusMessage.value = "Offline local mode (no cloud provider configured)"
+                        _visualState.value = AssistantVisualState.IDLE
+                    }
                 } else {
-                    AssistantVisualState.IDLE
+                    _assistantStatus.value = AssistantStatus.ONLINE
+                    _statusMessage.value = "Last response: ${response.providerId.displayName}"
+                    _visualState.value = AssistantVisualState.IDLE
+                }
+            } catch (e: Exception) {
+                repository.logAudit(
+                    correlationId = correlationId,
+                    action = "provider.call",
+                    target = "ai_router",
+                    result = AuditResult.FAILED,
+                    evidence = (e.message ?: "Unknown error").take(220)
+                )
+                repository.addMessage(
+                    "assistant",
+                    "I hit an error while processing that request: ${(e.message ?: "unknown error").take(180)}",
+                    "System"
+                )
+                refreshStatusAfterIdle(lastError = "Error: ${(e.message ?: "request failed").take(80)}")
+            } finally {
+                if (guardian.isEmergencyStopped()) {
+                    _assistantStatus.value = AssistantStatus.OFFLINE
+                    _statusMessage.value = "Emergency stop active"
+                    _visualState.value = AssistantVisualState.STOPPED
                 }
             }
         }
@@ -321,6 +401,7 @@ class ItachiViewModel(
         keyStore.saveProviderConfig(config)
         _providerConfigs.value = loadProviderConfigs()
         router.clearCooldowns()
+        refreshStatusAfterIdle()
         viewModelScope.launch {
             repository.logAudit(
                 correlationId = ItachiRepository.newId("corr"),
