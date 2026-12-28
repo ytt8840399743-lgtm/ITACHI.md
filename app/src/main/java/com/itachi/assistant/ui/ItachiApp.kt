@@ -290,7 +290,7 @@ private fun AssistantStatusHeader(
                         )
                     }
                     Text(
-                        text = if (emergencyStopped) "Emergency halt active · INR 0" else "$activeProvider · $statusMessage",
+                        text = if (emergencyStopped) "Emergency halt active · requests stopped" else "$activeProvider · $statusMessage",
                         style = MaterialTheme.typography.labelSmall,
                         color = ItachiColors.TextSecondary,
                         maxLines = 1,
@@ -529,7 +529,7 @@ private fun SharinganHeroCard(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "SHARINGAN · INR 0 · FREE TIER GUARDED",
+                        text = "SHARINGAN · OFFLINE READY · REMOTE OPT-IN",
                         style = MaterialTheme.typography.labelSmall,
                         color = ItachiColors.TextMuted
                     )
@@ -927,10 +927,10 @@ private fun SettingsScreen(viewModel: ItachiViewModel) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Settings & Security", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            StatusPill("INR 0 LOCKED", ItachiColors.Success)
+            StatusPill("REMOTE OFF BY DEFAULT", ItachiColors.Warning)
         }
         Text(
-            "API keys are encrypted on-device with Android Keystore. Spending limit is locked to INR 0.",
+            "Keys are stored with Android Keystore-backed encryption. ITACHI restricts model IDs and has no paid-model fallback, but it cannot inspect or control provider account billing. Keep remote providers disabled unless you have verified a no-cost account setup.",
             style = MaterialTheme.typography.bodySmall,
             color = ItachiColors.TextSecondary
         )
@@ -967,7 +967,7 @@ private fun SettingsScreen(viewModel: ItachiViewModel) {
 
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            "AI Providers (INR 0 Free Tier Only)",
+            "AI Providers · explicit remote opt-in",
             style = MaterialTheme.typography.titleSmall,
             color = ItachiColors.TextPrimary
         )
@@ -990,7 +990,6 @@ private fun ProviderConfigCard(
     onSave: (ProviderConfig) -> Unit
 ) {
     var apiKey by remember(config.providerId) { mutableStateOf(config.apiKey) }
-    var model by remember(config.providerId) { mutableStateOf(config.model) }
     var enabled by remember(config.providerId) { mutableStateOf(config.enabled) }
     var freeConfirmed by remember(config.providerId) { mutableStateOf(config.freeTierConfirmed) }
 
@@ -998,7 +997,7 @@ private fun ProviderConfigCard(
         !config.enabled -> "Disabled" to ItachiColors.Offline
         config.apiKey.isBlank() || !config.freeTierConfirmed -> "Not configured" to ItachiColors.Warning
         lastError != null -> "Error" to ItachiColors.Error
-        else -> "Configured" to ItachiColors.Success
+        else -> "Configured · not checked" to ItachiColors.Success
     }
 
     Card(
@@ -1047,19 +1046,10 @@ private fun ProviderConfigCard(
                 shape = RoundedCornerShape(10.dp),
                 colors = itachiTextFieldColors()
             )
-            OutlinedTextField(
-                value = model,
-                onValueChange = { model = it },
-                label = {
-                    Text(
-                        if (config.providerId == ProviderId.OPENROUTER) "Model (free ID required)"
-                        else "Model ID"
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                colors = itachiTextFieldColors()
+            Text(
+                text = "Approved model · ${config.model}",
+                style = MaterialTheme.typography.bodySmall,
+                color = ItachiColors.TextSecondary
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
@@ -1068,17 +1058,22 @@ private fun ProviderConfigCard(
                     colors = CheckboxDefaults.colors(checkedColor = ItachiColors.Crimson)
                 )
                 Text(
-                    "I confirm this key uses free tier only (INR 0 cap)",
+                    "I attest this account is using the provider's free tier",
                     style = MaterialTheme.typography.bodySmall,
                     color = ItachiColors.TextSecondary
                 )
             }
+            Text(
+                "This is your explicit attestation, not a billing lock. ITACHI cannot verify account tier, credits, pricing changes, or charges. Leave this unchecked if you are unsure.",
+                style = MaterialTheme.typography.labelSmall,
+                color = ItachiColors.Warning
+            )
             Button(
                 onClick = {
                     onSave(
                         config.copy(
                             apiKey = apiKey,
-                            model = model,
+                            model = config.model,
                             enabled = enabled,
                             freeTierConfirmed = freeConfirmed
                         )

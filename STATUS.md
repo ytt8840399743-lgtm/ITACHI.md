@@ -1,31 +1,32 @@
-# ITACHI Android — Project Status
+# ITACHI Android — Status
 
-- **Last Updated:** 2026-12-26
-- **Current Phase:** Phase 1 code complete + hardening pass; **build/tests not executed in Termux** (no JDK/Gradle/Android SDK)
-- **Overall Spending:** INR 0
-- **APK Status:** Ready for a free GitHub Actions build (`.github/workflows/android-build.yml`). No installable APK has been produced/verified in this environment.
+- **Updated:** 2026-12-28
+- **Work branch:** `phase3/voice-intelligence` (working copy)
+- **Phase 2 status:** Source stabilization edits are in progress. Automated tests and APK build are pending the branch GitHub Actions run.
+- **Phase 3 status:** Not started.
+- **Physical-device verification:** Not performed.
+- **Spending:** No paid service or model fallback is configured by the app. External account billing cannot be inspected or locked by ITACHI.
 
-## Completed
-- [x] **Phase 0 Audit (verified, not duplicated):** Confirmed repo metadata/licenses and mapped to Android:
-  - `saadkamal/opensky` (MIT, JS/Electron desktop) — provider routing, overlay/pointer, voice, workflows, safety concepts.
-  - `KenKaiii/Roamies` (AGPL-3.0, desktop companion docs/releases) — floating companion UX, reminders, privacy UX concepts only.
-  - `Open-Dev-Society/OpenSkydive` (AGPL-3.0, Swift/SwiftUI macOS) — notch panel, approval, run inspector, memory, screen-guide concepts only.
-  - Local `projects/itachi` React/TS reference (`src/core/contracts.ts`) — domain model reference.
-- [x] **Phase 0 Docs:** `PROJECT_SPEC.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `DECISIONS.md`, `INTEGRATIONS.md`, `SECURITY.md`, `STATUS.md`, `VERIFICATION_REPORT.md`.
-- [x] **Phase 1 Foundation:** Gradle Kotlin DSL project, version catalog, manifest, secure backup rules, ProGuard, GitHub Actions APK workflow.
-- [x] **Phase 1 Core/Safety:** `Guardian` (emergency stop, INR 0 paid-action deny, approval gates, autonomy modes), `LocalCommandParser` (English + Hinglish offline commands), domain models.
-- [x] **Phase 1 Data/Secrets:** Room DB (`memories`, `tasks`, `audit_events`, `chat_messages`), `ItachiRepository`, Android Keystore-backed encrypted `ApiKeyStore`.
-- [x] **Phase 1 AI Router (real, free-tier guarded):** `GeminiProvider` (`generateContent`, key via `x-goog-api-key` header), `OpenAiCompatProvider` (Groq + OpenRouter; OpenRouter **requires `:free` model suffix**), `OfflineFallbackProvider`, `AiProviderRouter` (auto-fallback on 401/403/429/503/network errors + 429/503 cooldown).
-- [x] **Phase 1 UI:** Jetpack Compose dark UI with Sharingan-inspired optical orb, Chat/Memory/Tasks/Settings/Audit screens, Emergency Stop/Resume.
-- [x] **Phase 1 Tests (authored):** `GuardianTest`, `LocalCommandParserTest`, `AiProviderRouterTest` (429 fallback, 503 fallback, cooldown, free-tier confirmation gate), `OpenAiCompatProviderTest` (OpenRouter `:free` guard).
-- [x] **Build-readiness hardening (this pass):** added launcher icon resources + manifest icon refs, added `.gitignore`.
+## Phase 2 changes in the current working copy
 
-## Not Yet Verified (honest)
-- [ ] `gradle testDebugUnitTest` / `gradle assembleDebug` **not run** here (missing JDK/Gradle/Android SDK in Termux).
-- [ ] No real Gemini/Groq/OpenRouter call executed (no owner keys provided; INR 0 policy).
-- [ ] No on-device APK install/runtime test yet.
+- Removed Room destructive migration fallback and enabled schema export at Room version 1. No database schema migration has been made.
+- Replaced OpenRouter suffix matching with an exact allowlist and locked Settings model display to the approved ID.
+- Added request-layer allowlists for Gemini, Groq, and OpenRouter; remote routes still require explicit enabling and owner attestation.
+- Removed raw provider response bodies from provider error messages and made router network errors generic.
+- Added cancellable OkHttp request awaiting, cancellation propagation in routing, transient failure cooldowns, and emergency-stop cancellation of the active provider request.
+- Added mocked provider and router unit tests for request authentication, model rejection, sanitized HTTP errors, authentication/network fallback, cooldown recovery, and cancellation.
+- Rewrote the Android workflow to provision JDK 17, Android SDK API 35/build tools, SDK licenses, and Gradle 8.10.2. It generates a real Gradle wrapper if absent and uploads the wrapper and exported Room schema for committing.
 
-## Next Step (owner action, INR 0)
-1. **Recommended (easiest on phone):** create a free GitHub repo, upload/push the `itachi-android` folder, open Actions, run **Android CI Build**. Download `itachi-debug-apk` and install.
-2. After install: open Settings, paste your **free-tier** Gemini key (and optional Groq/OpenRouter `:free` key), tick “free tier confirmed”, Save, then chat.
-3. Only if you want local build on phone: I’ll need your explicit permission before installing JDK/Gradle/Android SDK (large storage use).
+These are source-level changes only until the branch CI run passes. No test or build result is claimed here yet.
+
+## Existing application functionality
+
+The repository remains a native Kotlin/Compose app with five tabs, Room storage for chat/memories/tasks/audit, a Keystore-backed encrypted provider key store, Guardian, emergency stop/resume, local commands, and provider fallback to the offline engine. No voice, wake-word, screen capture, or accessibility phone-control code has been added in this pass.
+
+## Remaining verification
+
+1. Run `testDebugUnitTest` in GitHub Actions and fix any failures.
+2. Run `assembleDebug` in GitHub Actions and confirm the APK artifact.
+3. Commit the generated Gradle wrapper and Room schema artifacts, then verify the new commit with Actions.
+4. Record the final commit and CI run in `VERIFICATION_REPORT.md`.
+5. Physical-device installation and runtime behavior remain unverified.

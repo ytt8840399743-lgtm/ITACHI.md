@@ -1,25 +1,29 @@
-# ITACHI Android — Integrations & Free-Tier Matrix
+# ITACHI Android — Integrations
 
-> All remote integrations are **disabled by default** until the owner supplies an API key and confirms free-tier usage. Never enable billing or paid overage.
+## Remote AI providers
 
-## 1. AI Providers
+Remote providers are disabled by default. Each route requires the owner to enable it, configure a key, and attest that the account is being used on an eligible no-cost tier. The application cannot inspect a provider account, billing state, balance, rate-limit plan, or pricing change. The attestation is not a billing lock. Keep provider billing disabled; when account cost cannot be established, leave the route disabled. No paid fallback, automatic upgrade, credit purchase, or top-up is implemented.
 
-| Provider | Priority | Endpoint | Default Model | Free-Tier Constraint | Notes |
-|---|---|---|---|---|---|
-| **Google Gemini** | 1 (Primary) | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | `gemini-3.5-flash-lite` (locked) | Listed with free-tier standard text input/output. Free-tier access and RPM/TPM/RPD are project-specific; verify the AI Studio rate-limit dashboard. Keep billing disabled on the key's project for the INR 0 cap. | Live audio uses a separate Live API and is not implemented in Phase 1. |
-| **Groq** | 2 (Fallback) | `https://api.groq.com/openai/v1/chat/completions` | `openai/gpt-oss-20b` (locked) | Current Groq Free Plan Limits list this model. Published base limits: 10 RPM, 100 RPD, 8K TPM and 200K TPD; actual account/model limits can change. | OpenAI-compatible chat completions; key and explicit no-cost confirmation required. |
-| **OpenRouter** | 3 (Fallback) | `https://openrouter.ai/api/v1/chat/completions` | `openrouter/free` (locked) | The free router chooses a free model. Direct model IDs are accepted only when they end in `:free`. Current no-credit cap: 20 RPM and 50 requests/day. | No paid fallback array is sent. Never purchase credits or retry with a paid model. Free-model availability can vary. |
-| **Offline Rule Engine** | 4 (Local) | In-process Kotlin | Deterministic parser | **INR 0, zero network, always available.** | Handles the implemented local memory save/list, task create/list, emergency stop/resume, status and help commands. It is not an offline LLM. |
+| Order | Provider | Pinned request endpoint | Exact model allowlist | Authentication |
+|---|---|---|---|---|
+| 1 | Gemini | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | `gemini-3.5-flash-lite` | `x-goog-api-key` header |
+| 2 | Groq | `https://api.groq.com/openai/v1/chat/completions` | `openai/gpt-oss-20b` | Bearer authorization header |
+| 3 | OpenRouter | `https://openrouter.ai/api/v1/chat/completions` | `openrouter/free` only | Bearer authorization header |
+| 4 | Offline engine | In-process Kotlin | `local-rule-engine` | No network |
 
-## 2. Android System Integrations (Phased)
-- **Phase 1:** Room (SQLite), Android Keystore / EncryptedSharedPreferences, OkHttp.
-- **Phase 3:** `android.speech.SpeechRecognizer` (`en-IN`, `hi-IN`), `android.speech.tts.TextToSpeech`.
-- **Phase 4:** `MediaProjectionManager` (screen capture with per-session consent), `AccessibilityService` (UI tree inspection & gestures), `SYSTEM_ALERT_WINDOW` (floating overlay).
-- **Phase 5:** `PackageManager` app launcher, Android Intents, optional Calendar/Contacts (runtime permission gated).
-- **Phase 6:** `WorkManager` + Notification Channels (`POST_NOTIFICATIONS`).
+Model IDs are checked in the provider request layer. OpenRouter does not accept arbitrary IDs merely because they end in `:free`. The OpenRouter Free Models Router chooses among its currently available free variants; free availability and limits can change. The app will not substitute a paid model. Provider source references reviewed on 2026-12-28: [Gemini models](https://ai.google.dev/gemini-api/docs/models), [Groq rate limits](https://console.groq.com/docs/rate-limits), and [OpenRouter Free Models Router](https://openrouter.ai/openrouter/free/). Provider account-level charges cannot be ruled out by this Android app.
 
-## 3. Quota & Error Handling
-- HTTP `429` (rate limit): mark provider temporarily on cooldown (e.g., 60s), log `AuditEvent`, automatically route to next eligible provider.
-- HTTP `401` / `403` (auth/quota error): record error status, never retry loop, route to next provider.
-- Timeout / IO error: fail fast (15s connect / 30s read), route to next provider.
-- Never silently swallow errors; surface the active provider name and fallback reason in UI/audit log.
+## Request safety and failures
+
+- Endpoints are fixed in the app. The OpenAI-compatible provider rejects other endpoint strings, and the shared OkHttp client does not follow redirects.
+- Gemini authentication is sent in a request header, not in a URL query parameter.
+- Non-success response bodies are discarded from user-facing errors and audit text.
+- HTTP 401/403, 429, 5xx, timeout, and network failures move to the next eligible provider. A 429, 5xx, or network error applies a bounded per-provider cooldown. Cancellation propagates and must not fall through to another provider.
+- Fallback is one pass through the configured provider list; no retry loop is performed. Offline fallback stays available.
+
+## Android integrations by phase
+
+- Phase 1/2: Room, Android Keystore-backed encrypted preferences, and OkHttp.
+- Phase 3 (not started): Android `SpeechRecognizer` and `TextToSpeech`, with microphone permission requested only after an owner tap.
+- Phase 4 (not started): MediaProjection, AccessibilityService, and floating overlay, each requiring explicit Android permissions.
+- Later phases: Android intents, reminders, and optional export/restore.

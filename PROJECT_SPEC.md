@@ -6,15 +6,15 @@ Build **ITACHI**, an Android-native, voice-controlled, screen-aware personal AI 
 This is a **native Kotlin + Jetpack Compose Android app**, not a web wrapper, desktop port, or ordinary chatbot.
 
 ## 2. Constraints
-- **Spending limit:** INR 0 (strictly free-tier APIs and local/on-device capabilities).
-- **No paid overage:** Paid usage is disabled by design; users must explicitly supply their own free-tier API keys (stored via Android Keystore / encrypted preferences).
+- **Spending goal:** INR 0. The app denies its own paid-action proposals, restricts provider model IDs, and has no paid-model fallback. It cannot inspect or control an external provider account's billing, tier, balance, or pricing.
+- **Remote provider consent:** Remote routes are disabled by default and require explicit owner attestation. An attestation is not a billing lock; keep provider billing disabled and leave uncertain routes off.
 - **No hardcoded secrets.**
 - **No mock functionality:** Every control must connect to a real service, real database operation, or clearly report `UNCONFIGURED` / `PERMISSION_REQUIRED`.
 - **Owner environment:** Minimal coding experience, working from an Android phone (Termux/AntiGem).
 
 ## 3. Core Capabilities
 1. **Multilingual Voice Intelligence:** Natural conversation in English (`en-IN`), Hindi (`hi-IN`), and Hinglish, with pronunciation overrides and Gemini Live support where available on free tier.
-2. **Multi-Provider AI Brain:** Primary provider **Google Gemini** with a verified no-cost model, automatic compatible fallback to Groq and OpenRouter free models, plus a deterministic offline rule engine. On-device LLM support is a later capability and is not implemented yet.
+2. **Multi-Provider AI Brain:** Primary provider **Google Gemini** with exact model allowlisting and owner opt-in, compatible fallback to Groq and OpenRouter's free-model router, plus a deterministic offline rule engine. Provider account billing is not app-verifiable. On-device LLM support is a later capability and is not implemented yet.
 3. **Persistent Personal Memory:** Local Room/SQLite currently stores notes, tasks, chat history, and audit events. Approval records and full provenance/revision workflows are planned, not implemented in Phase 1.
 4. **Screen Understanding & Visual Guidance:** `MediaProjection` capture (explicit user consent per session) and `AccessibilityService` UI-tree inspection, plus floating overlay guidance pointers/highlights.
 5. **Android Action Execution:** Launch apps, read screen nodes, tap, scroll, type text, press back/home where Android permissions allow.

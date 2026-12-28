@@ -13,10 +13,10 @@
 - **Consequence:** Clean licensing posture with no copyleft contamination.
 
 ## D-003: INR 0 Free-Tier Guardrail
-- **Date:** 2026-12-26
+- **Date:** 2026-12-28
 - **Context:** Strict INR 0 spending limit.
-- **Decision:** Every remote provider requires (1) a user-supplied API key stored locally in Android Keystore-backed preferences, and (2) an explicit `freeTierConfirmed` toggle. OpenRouter requests are filtered to `:free` models only. `Guardian` denies any proposal marked `paid = true`.
-- **Consequence:** Zero accidental billing or paid overage.
+- **Decision:** Remote providers are disabled until an owner configures a key and explicitly attests to a no-cost account setup. Provider IDs are exact allowlists, including only `openrouter/free` for OpenRouter. Guardian denies app actions marked paid. The app cannot inspect provider billing or account tier and the attestation is not a charge limit.
+- **Consequence:** No paid-model fallback or app-triggered upgrade is present. External provider charges cannot be guaranteed by the Android app; uncertain routes stay disabled.
 
 ## D-004: OkHttp + kotlinx.serialization over heavy SDKs
 - **Date:** 2026-12-26
@@ -27,5 +27,5 @@
 ## D-005: Build Toolchain Note (Termux Environment)
 - **Date:** 2026-12-26
 - **Context:** Current Termux environment has `git`, `curl`, `python3`, `node`/`pnpm`, but does **not** have `java`/`javac`/`gradle`/Android SDK installed.
-- **Decision:** Do not auto-install system packages without owner permission (per Termux rule). Author complete, valid Gradle Kotlin DSL + Kotlin source files and clearly document the exact JDK/Android SDK setup options (local Termux vs GitHub Actions free CI build) when ready to compile an APK.
-- **Consequence:** Zero unapproved installs; project stays ready for free CI APK builds or local builds.
+- **Decision:** Do not install phone-local toolchains without owner permission. GitHub Actions provisions JDK 17, Android command-line tools, SDK API 35/build tools, accepted licenses, and Gradle 8.10.2.
+- **Consequence:** The CI build does not depend on a phone-local setup script. CI generates the Gradle wrapper if absent so the genuine generated wrapper can be committed.

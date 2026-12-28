@@ -10,6 +10,8 @@ import com.itachi.assistant.core.model.ProviderConfig
 import com.itachi.assistant.core.model.ProviderId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import java.io.IOException
+import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.fail
@@ -100,10 +102,18 @@ class AiProviderRouterTest {
     @Test
     fun skipsProviderOnCooldownThenUsesNext() = runTest {
         var now = 1_000L
+        var geminiCalls = 0
+        var groqCalls = 0
         val router = AiProviderRouter(
             providers = listOf(
-                FakeProvider(ProviderId.GEMINI) { throw ProviderException(ProviderId.GEMINI, 429, "Rate limited") },
-                FakeProvider(ProviderId.GROQ) { AiResponse(ProviderId.GROQ, "llama", "Groq ok") },
+                FakeProvider(ProviderId.GEMINI) {
+                    geminiCalls++
+                    throw ProviderException(ProviderId.GEMINI, 503, "Service unavailable")
+                },
+                FakeProvider(ProviderId.GROQ) {
+                    groqCalls++
+                    AiResponse(ProviderId.GROQ, "llama", "Groq ok")
+                },
                 OfflineFallbackProvider()
             ),
             cooldownMs = 60_000L,
@@ -115,6 +125,8 @@ class AiProviderRouterTest {
             configLookup = { id -> cfg(id) }
         )
         assertEquals(ProviderId.GROQ, first.providerId)
+        assertEquals(1, geminiCalls)
+        assertEquals(1, groqCalls)
 
         now += 1_000L
         val second = router.route(
@@ -122,6 +134,8 @@ class AiProviderRouterTest {
             configLookup = { id -> cfg(id) }
         )
         assertEquals(ProviderId.GROQ, second.providerId)
+        assertEquals("Provider in 503 cooldown should be skipped", 1, geminiCalls)
+        assertEquals(2, groqCalls)
 
         now += 120_000L
         val third = router.route(
@@ -129,15 +143,104 @@ class AiProviderRouterTest {
             configLookup = { id -> cfg(id) }
         )
         assertEquals(ProviderId.GROQ, third.providerId)
+        assertEquals("Provider should recover after cooldown", 2, geminiCalls)
+        assertEquals(3, groqCalls)
+    }
+
+    @Test
+    fun authenticationErrorsAndNetworkFailureFallBackWithoutLeakingProviderText() = runTest {
+        var geminiCalls = 0
+        var groqCalls = 0
+        val router = AiProviderRouter(
+            providers = listOf(
+                FakeProvider(ProviderId.GEMINI) {
+                    geminiCalls++
+                    throw ProviderException(ProviderId.GEMINI, 401, "contains-private-response")
+                },
+                FakeProvider(ProviderId.GROQ) {
+                    groqCalls++
+                    throw IOException("contains-private-network-detail")
+                },
+                OfflineFallbackProvider()
+            )
+        )
+        val failures = mutableListOf<String>()
+        val response = router.route(
+            request = AiRequest("sys", emptyList(), "hi"),
+            configLookup = { cfg(it) },
+            onAttemptFailed = { _, message -> failures += message }
+        )
+
+        assertEquals(ProviderId.OFFLINE, response.providerId)
+        assertEquals(1, geminiCalls)
+        assertEquals(1, groqCalls)
+        assertTrue(failures.any { it.contains("authentication failed") })
+        assertTrue(failures.any { it.contains("network connection failed") })
+        assertTrue(failures.none { it.contains("contains-private") })
+    }
+
+    @Test
+    fun auditCallbackFailureDoesNotPreventFallback() = runTest {
+        var groqCalls = 0
+        val router = AiProviderRouter(
+            providers = listOf(
+                FakeProvider(ProviderId.GEMINI) {
+                    throw ProviderException(ProviderId.GEMINI, 429, "rate limit")
+                },
+                FakeProvider(ProviderId.GROQ) {
+                    groqCalls++
+                    AiResponse(ProviderId.GROQ, "llama", "Recovered")
+                },
+                OfflineFallbackProvider()
+            )
+        )
+        val response = router.route(
+            request = AiRequest("sys", emptyList(), "hi"),
+            configLookup = { cfg(it) },
+            onAttemptFailed = { _, _ -> throw IllegalStateException("audit unavailable") }
+        )
+        assertEquals(ProviderId.GROQ, response.providerId)
+        assertEquals(1, groqCalls)
+    }
+
+    @Test
+    fun timeoutFallsBackWithSanitizedReason() = runTest {
+        var groqCalls = 0
+        val router = AiProviderRouter(
+            providers = listOf(
+                FakeProvider(ProviderId.GEMINI) {
+                    throw SocketTimeoutException("raw timeout detail")
+                },
+                FakeProvider(ProviderId.GROQ) {
+                    groqCalls++
+                    AiResponse(ProviderId.GROQ, "gpt-oss-20b", "Recovered")
+                },
+                OfflineFallbackProvider()
+            )
+        )
+        val failures = mutableListOf<String>()
+        val response = router.route(
+            request = AiRequest("sys", emptyList(), "hi"),
+            configLookup = { cfg(it) },
+            onAttemptFailed = { _, message -> failures += message }
+        )
+        assertEquals(ProviderId.GROQ, response.providerId)
+        assertEquals(1, groqCalls)
+        assertTrue(failures.single().contains("request timed out"))
+        assertFalse(failures.single().contains("raw timeout detail"))
     }
 
     @Test
     fun cancellationIsPropagatedInsteadOfFallingBack() = runTest {
         val cancelled = CancellationException("owner stopped request")
+        var offlineCalls = 0
         val router = AiProviderRouter(
             providers = listOf(
                 FakeProvider(ProviderId.GEMINI) { throw cancelled },
-                OfflineFallbackProvider()
+                FakeProvider(ProviderId.OFFLINE) {
+                    offlineCalls++
+                    AiResponse(ProviderId.OFFLINE, "local", "must not run")
+                }
             )
         )
 
@@ -153,5 +256,6 @@ class AiProviderRouterTest {
         } catch (e: CancellationException) {
             assertEquals("owner stopped request", e.message)
         }
+        assertEquals(0, offlineCalls)
     }
 }

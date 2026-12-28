@@ -1,13 +1,21 @@
-# ITACHI Android — 9-Phase Roadmap
+# ITACHI Android — Roadmap
 
-| Phase | Name | Goal | Status |
-|---|---|---|---|
-| **0** | Research, Source Audit & Android Architecture | Audit `opensky`, `Roamies`, `OpenSkydive` + local reference; produce 7 core docs. | **COMPLETED** |
-| **1** | Functional AI Brain, Provider Routing & Memory | Gradle Android project foundation, Room DB, Keystore API key store, Guardian safety layer, local command parser, Gemini/Groq/OpenRouter/Offline router, unit tests, basic Compose UI. | **IN PROGRESS** |
-| **2** | Android Interface & Optical Animations | Sharingan-inspired Canvas orb synced to assistant state, refined dark optical theme, Home/Memory/Tasks/Settings/Audit screens, floating overlay shell. | Pending |
-| **3** | Voice Intelligence | `SpeechRecognizer` (`en-IN`, `hi-IN`, Hinglish), `TextToSpeech`, pronunciation dictionary, optional Gemini Live bidirectional audio WebSocket. | Pending |
-| **4** | Screen Understanding & Computer Use | `MediaProjection` capture service, `AccessibilityService` UI tree reader, action executor (tap/scroll/type/launch), visual guidance overlay, emergency stop integration. | Pending |
-| **5** | Memory & Integrations | FTS search, structured recall injection into AI prompts, Android intents/calendar/contacts (permission-gated), backup export/import. | Pending |
-| **6** | Proactive & Autonomous Intelligence | `WorkManager` reminders, task scheduler, multi-step planner with approval checkpoints & post-action verification. | Pending |
-| **7** | Cloud & Mobile Continuity | Encrypted local backup/restore, optional user-owned sync (no paid backend), cross-device export format. | Pending |
-| **8** | Testing, Optimization & Final APK | Full unit/instrumentation tests, battery/memory profiling, ProGuard/R8 release config, signed installable APK verification. | Pending |
+| Phase | Name | Status |
+|---|---|---|
+| 0 | Research, source audit, Android architecture | Completed; project documentation is in the repository. |
+| 1 | Functional AI brain, provider routing, memory | Implemented in source; Android CI has passed on the current `main` history. Live provider calls and physical-device behavior are not verified. |
+| 2 | Android interface and optical animations | Existing native UI is in place. Final safety, provider, migration, test, and CI stabilization is in progress on `phase3/voice-intelligence`; completion depends on a successful workflow for the final commit. |
+| 3 | Voice intelligence | Not started. Planned: foreground tap-to-speak `SpeechRecognizer`, runtime microphone permission, and `TextToSpeech`. No always-on wake word or paid real-time API. |
+| 4 | Screen understanding and computer use | Planned; requires explicit Android system permissions and a separate safety review. The floating overlay belongs here, not in Phase 2. |
+| 5 | Memory and integrations | Planned. |
+| 6 | Proactive and autonomous intelligence | Planned. |
+| 7 | Cloud and mobile continuity | Planned; no paid backend. |
+| 8 | Testing, optimization, and final APK | Planned after feature phases. |
+
+## Phase 2 exit evidence
+
+Phase 2 is complete only after `testDebugUnitTest` and `assembleDebug` pass in GitHub Actions on the final branch commit, and the APK artifact is present. This report does not claim completion until those checks have run.
+
+## Phase 3 boundaries
+
+Do not start voice implementation until the Phase 2 exit evidence is recorded. Speech recognition and TTS must remain user-initiated, foreground-only, and optional; text chat must continue to work without microphone permission. Hindi and English voice availability depends on the Android speech services installed on the device.

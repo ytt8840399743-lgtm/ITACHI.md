@@ -34,6 +34,9 @@ class ItachiApplication : Application() {
         guardian = Guardian()
 
         val httpClient = OkHttpClient.Builder()
+            // Provider endpoints are pinned in source. Do not follow redirects with API-key headers.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)

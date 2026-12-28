@@ -76,12 +76,26 @@ enum class ProviderId(val displayName: String) {
     OFFLINE("Offline Local Engine")
 }
 
-/** Model IDs reviewed for the INR 0 policy. Keep this list synchronized with INTEGRATIONS.md. */
+/**
+ * Exact model IDs reviewed for the no-paid-model routing policy. Keep this synchronized with
+ * INTEGRATIONS.md. Provider price/account eligibility can change and is not visible to this app.
+ *
+ * IMPORTANT: The Android app can only enforce an allowlist of model IDs it knows to be free-tier
+ * at the time of review. It cannot verify account-level billing, provider pricing changes, account
+ * tier, credits, or external dashboard configuration. Remote providers therefore stay disabled
+ * unless an owner explicitly attests to using an eligible free tier. This is not a billing lock.
+ */
 object ProviderDefaults {
     const val GEMINI_MODEL = "gemini-3.5-flash-lite"
     const val GROQ_MODEL = "openai/gpt-oss-20b"
+    // OpenRouter's official free router. Specific third-party ":free" models are NOT auto-allowed
+    // because pricing/availability can change; only explicitly reviewed IDs belong here.
     const val OPENROUTER_MODEL = "openrouter/free"
     const val OFFLINE_MODEL = "local-rule-engine"
+
+    private val ALLOWED_GEMINI = setOf(GEMINI_MODEL)
+    private val ALLOWED_GROQ = setOf(GROQ_MODEL)
+    private val ALLOWED_OPENROUTER = setOf(OPENROUTER_MODEL)
 
     fun modelFor(providerId: ProviderId): String = when (providerId) {
         ProviderId.GEMINI -> GEMINI_MODEL
@@ -92,12 +106,20 @@ object ProviderDefaults {
 
     fun isAllowed(providerId: ProviderId, model: String): Boolean {
         val normalized = model.trim()
+        if (normalized.isEmpty()) return false
         return when (providerId) {
-            ProviderId.GEMINI -> normalized == GEMINI_MODEL
-            ProviderId.GROQ -> normalized == GROQ_MODEL
-            ProviderId.OPENROUTER -> normalized == OPENROUTER_MODEL || normalized.endsWith(":free")
+            ProviderId.GEMINI -> normalized in ALLOWED_GEMINI
+            ProviderId.GROQ -> normalized in ALLOWED_GROQ
+            ProviderId.OPENROUTER -> normalized in ALLOWED_OPENROUTER
             ProviderId.OFFLINE -> normalized == OFFLINE_MODEL
         }
+    }
+
+    fun allowedModels(providerId: ProviderId): Set<String> = when (providerId) {
+        ProviderId.GEMINI -> ALLOWED_GEMINI
+        ProviderId.GROQ -> ALLOWED_GROQ
+        ProviderId.OPENROUTER -> ALLOWED_OPENROUTER
+        ProviderId.OFFLINE -> setOf(OFFLINE_MODEL)
     }
 }
 

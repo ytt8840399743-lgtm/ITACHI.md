@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         ChatMessageEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class ItachiDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
@@ -31,7 +31,11 @@ abstract class ItachiDatabase : RoomDatabase() {
                     context.applicationContext,
                     ItachiDatabase::class.java,
                     "itachi.db"
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                )
+                    // Never use fallbackToDestructiveMigration(): user memories/tasks/chat/audit must survive upgrades.
+                    // Add explicit Migration objects here when schema version increases.
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

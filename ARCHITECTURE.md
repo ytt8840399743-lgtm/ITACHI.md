@@ -1,64 +1,40 @@
 # ITACHI Android — Architecture
 
-## 1. High-Level Stack
-- **Language:** Kotlin 2.x
-- **UI:** Jetpack Compose + Material 3 + custom `Canvas` optical animations
-- **Min / Target SDK:** `minSdk = 26` (Android 8.0), `targetSdk = 35` (Android 15)
-- **Persistence:** Room (SQLite) for structured memory, tasks, approvals, audit logs, conversations
-- **Secrets:** Android Keystore + EncryptedSharedPreferences (`androidx.security:security-crypto`) or Tink-backed Keystore cipher
-- **Networking:** OkHttp + `kotlinx.serialization` (lightweight, zero reflection bloat)
-- **Background Work:** Foreground Service (voice/overlay/capture) + WorkManager (reminders, scheduled checks)
-- **Concurrency:** Kotlin Coroutines + `StateFlow` / `SharedFlow`
-- **Build System:** Gradle Kotlin DSL (`.gradle.kts`) with version catalog (`gradle/libs.versions.toml`)
+## Stack
 
-## 2. Package / Module Layout
-```
+- Kotlin 2.1, Android Gradle Plugin 8.7.3, Gradle 8.10.2, JDK 17
+- Native Android UI: Jetpack Compose and Material 3
+- Android `minSdk 26`, `compileSdk/targetSdk 35`
+- Room 2.6.1 for memory, tasks, chat, and audit
+- `EncryptedSharedPreferences` with Android Keystore-backed key encryption
+- OkHttp 4.12 and kotlinx.serialization for provider calls
+- Kotlin coroutines for background request execution and cancellation
+
+## Source layout
+
+```text
 com.itachi.assistant/
-├── core/
-│   ├── model/        # Domain models (TaskState, AutonomyMode, ActionProposal, MemoryRecord, AuditEvent, etc.)
-│   ├── guardian/     # Safety gatekeeper, emergency stop, permission evaluator
-│   └── commands/     # Local deterministic command parser (works offline, INR 0)
-├── data/
-│   ├── db/           # Room Database, DAOs, Entities
-│   ├── repo/         # Repositories (Memory, Task, Approval, Audit, Chat)
-│   └── security/     # Android Keystore-backed ApiKeyStore
-├── ai/
-│   ├── provider/     # AiProvider interface + Gemini, Groq, OpenRouter, OfflineRule providers
-│   └── router/       # AiProviderRouter (fallback chain, free-tier guard, rate-limit backoff)
-├── voice/            # Phase 3: SpeechRecognizer, TextToSpeech, PronunciationDictionary, Gemini Live WS
-├── screen/           # Phase 4: MediaProjection manager, AccessibilityService, UI-tree serializer
-├── automation/       # Phase 4: ActionExecutor (launch, tap, scroll, type, back, home) + verification
-├── service/          # Foreground services, OverlayWindowService, WorkManager workers
-├── ui/
-│   ├── theme/        # Dark optical theme tokens
-│   ├── components/   # SharinganOpticalOrb, state badges, approval sheet
-│   └── screens/      # Home/Chat, Memory, Tasks/Reminders, Providers/Settings, Safety/Audit
-├── ItachiApplication.kt
-└── MainActivity.kt
+├── ai/provider/       Gemini, OpenAI-compatible Groq/OpenRouter, offline fallback
+├── ai/router/         ordered provider selection, cooldowns, cancellation propagation
+├── core/commands/     deterministic offline command parsing
+├── core/guardian/     stop state, paid-action denial, approval policy
+├── core/model/        provider, task, memory, and assistant state models
+├── data/db/           Room entities, database, and DAOs
+├── data/repo/         persistence and audit operations
+├── data/security/     Android Keystore-backed provider key storage
+└── ui/                Compose screens, Sharingan component, and view model
 ```
 
-## 3. Desktop-to-Android Capability Mapping
+There is no voice, screen-capture, accessibility-service, overlay, or cloud-sync module in the current source.
 
-| Reference Capability | Desktop Mechanism | Android-Native Equivalent |
-|---|---|---|
-| Global hotkey / notch bar | Electron global shortcut / macOS NotchPanel | Floating bubble (`SYSTEM_ALERT_WINDOW`) + Quick Settings Tile + optional Digital Assistant role |
-| Screen capture | macOS ScreenCaptureKit / X11 / Wayland portal | `MediaProjection` API with foreground service (`mediaProjection` type) |
-| UI inspection & pointing | macOS AXUIElement / Windows UIA / overlay.js | `AccessibilityService` (`AccessibilityNodeInfo` tree) + Compose/View overlay highlight |
-| Mouse / keyboard control | SendInput / CGEvent / xdotool | `AccessibilityService.dispatchGesture` + `performAction(ACTION_CLICK / ACTION_SET_TEXT / ACTION_SCROLL_FORWARD)` |
-| App launching | Shell / LaunchServices | `PackageManager.getLaunchIntentForPackage` + Android Intents |
-| Voice STT/TTS | Whisper / system speech | Android `SpeechRecognizer` (`en-IN`, `hi-IN`) + `TextToSpeech` + Gemini Live WebSocket (optional) |
-| Local persistent memory | JSON / SQLite files | Room (SQLite) + FTS search + Keystore-encrypted API keys |
-| Background reminders | LaunchAgent / cron | `WorkManager` + `AlarmManager` (exact alarm with permission) + notification channels |
-| Emergency stop | Tray quit / hotkey | Persistent notification action + floating stop button + Guardian `AtomicBoolean` halt flag |
+## Provider routing
 
-## 4. Phase 1 AI Routing Flow
-1. User sends text (or voice transcript in Phase 3).
-2. `Guardian` checks emergency-stop flag.
-3. `LocalCommandParser` attempts deterministic offline actions first (e.g., remember note, list memories, add task, open app) — **0 API cost**.
-4. Otherwise `AiProviderRouter` executes the configured fallback chain:
-   - `GeminiProvider` (if key set & `freeTierConfirmed == true`)
-   - `GroqProvider` (if key set & `freeTierConfirmed == true`)
-   - `OpenRouterProvider` (free `:free` models only, if key set & `freeTierConfirmed == true`)
-   - `OfflineFallbackProvider` (always available, honest capability response)
-5. Provider errors (401/403/429/timeout/network) trigger automatic fallback to the next eligible provider and log an `AuditEvent`.
-6. Every mutating action emits an `ActionProposal` evaluated by `Guardian.evaluate()` before execution.
+The router attempts configured providers in this order: Gemini, Groq, OpenRouter Free Models Router, then offline. A remote route is skipped unless it is enabled, has a stored key, and the owner has checked the free-tier attestation. The attestation cannot verify external billing. Provider implementations enforce exact model IDs and fixed HTTPS endpoints. Errors do not include raw response bodies. HTTP 429, 5xx, and network failures receive a bounded cooldown; cancellation propagates and does not trigger fallback.
+
+## Persistence and schema safety
+
+`ItachiDatabase` is Room schema version 1. Schema export is enabled through KSP. No destructive fallback is configured. A future schema version must add a compatible Room migration before it can be shipped; an unknown migration is expected to fail without deleting the database.
+
+## Current verification boundary
+
+Existing `main` history has successful GitHub Actions unit-test and debug-build runs. Changes on `phase3/voice-intelligence` require a separate workflow run. No physical-device validation is claimed. The Gradle wrapper is generated by CI if absent so it can be reviewed and committed as a genuine Gradle-generated file.

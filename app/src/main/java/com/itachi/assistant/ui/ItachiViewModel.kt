@@ -27,6 +27,10 @@ import com.itachi.assistant.data.db.MemoryEntity
 import com.itachi.assistant.data.db.TaskEntity
 import com.itachi.assistant.data.repo.ItachiRepository
 import com.itachi.assistant.data.security.ApiKeyStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -76,13 +80,14 @@ class ItachiViewModel(
 
     private val _providerConfigs = MutableStateFlow(loadProviderConfigs())
     val providerConfigs: StateFlow<Map<ProviderId, ProviderConfig>> = _providerConfigs.asStateFlow()
+    private var activeProviderRequest: Job? = null
 
     init {
         viewModelScope.launch {
             if (repository.getRecentMessages(1).isEmpty()) {
                 repository.addMessage(
                     role = "assistant",
-                    content = "ITACHI online (Android Phase 1). I can save memories and tasks offline at INR 0 right now, or route to your free-tier Gemini / Groq / OpenRouter key configured in Settings.",
+                    content = "ITACHI is ready. Local commands work offline. Remote providers stay disabled until you enable one and confirm your account is on an eligible free tier; this app cannot inspect or lock provider billing.",
                     provider = ProviderId.OFFLINE.displayName
                 )
             }
@@ -111,8 +116,8 @@ class ItachiViewModel(
             return
         }
         if (hasConfiguredCloudProvider()) {
-            _assistantStatus.value = AssistantStatus.ONLINE
-            _statusMessage.value = "Cloud provider configured (free tier)"
+            _assistantStatus.value = AssistantStatus.IDLE
+            _statusMessage.value = "App running · local engine ready · cloud configured (reachability not checked)"
         } else {
             // Honest state: no cloud provider available/configured; local offline engine still works.
             _assistantStatus.value = AssistantStatus.OFFLINE
@@ -126,10 +131,14 @@ class ItachiViewModel(
         if (text.isEmpty()) return
 
         viewModelScope.launch {
+            val command = LocalCommandParser.parse(text)
+            if (guardian.isEmergencyStopped() && command !is LocalCommand.Resume) {
+                _statusMessage.value = "Emergency stop active · resume explicitly to send or run commands"
+                return@launch
+            }
             val correlationId = ItachiRepository.newId("corr")
             repository.addMessage(role = "user", content = text, provider = "Owner")
 
-            val command = LocalCommandParser.parse(text)
             when (command) {
                 is LocalCommand.EmergencyStop -> {
                     triggerEmergencyStop()
@@ -155,7 +164,7 @@ class ItachiViewModel(
                         append("• Emergency Stop: ${if (guardian.isEmergencyStopped()) "ACTIVE" else "OFF"}\n")
                         append("• Autonomy Mode: ${_autonomyMode.value.name}\n")
                         append("• Language: ${_voiceLanguage.value.label}\n")
-                        append("• Spending Cap: INR 0 (paid actions blocked)\n")
+                        append("• Paid-model routing: blocked by app policy; provider billing is not visible or controlled here\n")
                         append("• Memories Stored: $memCount\n")
                         append("• Active Tasks: $activeTasks\n")
                         append("• Active Cloud Providers: $configured")
@@ -173,7 +182,7 @@ class ItachiViewModel(
                         append("• `list tasks`\n")
                         append("• `status`\n")
                         append("• `stop` / `resume`\n\n")
-                        append("Any other message is routed to your configured free-tier AI provider (Gemini → Groq → OpenRouter `:free` → Offline).")
+                        append("Other messages can route to enabled, owner-attested free-tier providers (Gemini → Groq → OpenRouter Free Models Router → Offline). The app cannot verify external billing.")
                     }
                     repository.addMessage("assistant", helpText, ProviderId.OFFLINE.displayName)
                     refreshStatusAfterIdle()
@@ -292,7 +301,7 @@ class ItachiViewModel(
                     append("You are ITACHI, a concise, helpful Android-native personal AI assistant. ")
                     append("Preferred user language: ${_voiceLanguage.value.label}. ")
                     append("Respond naturally in English, Hindi, or Hinglish matching the user's style. ")
-                    append("Never invent actions you did not perform. Spending cap is INR 0.")
+                    append("Never invent actions you did not perform. ITACHI blocks paid-model routing but cannot verify or cap external provider charges.")
                     if (recentMemories.isNotEmpty()) {
                         append("\n\nOwner's saved memories:\n")
                         recentMemories.forEach { append("- [${it.category}] ${it.text}\n") }
@@ -302,23 +311,31 @@ class ItachiViewModel(
                 _assistantStatus.value = AssistantStatus.PROCESSING
                 _statusMessage.value = "Waiting for provider response"
 
-                val response = router.route(
-                    request = AiRequest(
-                        systemPrompt = systemPrompt,
-                        history = recentHistory,
-                        userMessage = text
-                    ),
-                    configLookup = { keyStore.getProviderConfig(it) },
-                    onAttemptFailed = { providerId, msg ->
-                        repository.logAudit(
-                            correlationId = correlationId,
-                            action = "provider.fallback",
-                            target = providerId.name,
-                            result = AuditResult.FAILED,
-                            evidence = msg.take(220)
-                        )
-                    }
-                )
+                currentCoroutineContext().ensureActive()
+                if (guardian.isEmergencyStopped()) throw CancellationException("Emergency stop active")
+                val requestJob = currentCoroutineContext()[Job]
+                activeProviderRequest = requestJob
+                val response = try {
+                    router.route(
+                        request = AiRequest(
+                            systemPrompt = systemPrompt,
+                            history = recentHistory,
+                            userMessage = text
+                        ),
+                        configLookup = { keyStore.getProviderConfig(it) },
+                        onAttemptFailed = { providerId, msg ->
+                            repository.logAudit(
+                                correlationId = correlationId,
+                                action = "provider.fallback",
+                                target = providerId.name,
+                                result = AuditResult.FAILED,
+                                evidence = msg.take(220)
+                            )
+                        }
+                    )
+                } finally {
+                    if (activeProviderRequest === requestJob) activeProviderRequest = null
+                }
 
                 _activeProviderLabel.value = "${response.providerId.displayName} (${response.model})"
                 val content = if (response.fallbackNote != null && response.providerId != ProviderId.OFFLINE) {
@@ -350,20 +367,22 @@ class ItachiViewModel(
                     _statusMessage.value = "Last response: ${response.providerId.displayName}"
                     _visualState.value = AssistantVisualState.IDLE
                 }
-            } catch (e: Exception) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 repository.logAudit(
                     correlationId = correlationId,
                     action = "provider.call",
                     target = "ai_router",
                     result = AuditResult.FAILED,
-                    evidence = (e.message ?: "Unknown error").take(220)
+                    evidence = "Request failed after provider fallback."
                 )
                 repository.addMessage(
                     "assistant",
-                    "I hit an error while processing that request: ${(e.message ?: "unknown error").take(180)}",
+                    "I couldn't complete that request. The configured providers may be unavailable; try again later or use an offline command.",
                     "System"
                 )
-                refreshStatusAfterIdle(lastError = "Error: ${(e.message ?: "request failed").take(80)}")
+                refreshStatusAfterIdle(lastError = "Request failed · offline commands remain available")
             } finally {
                 if (guardian.isEmergencyStopped()) {
                     _assistantStatus.value = AssistantStatus.OFFLINE
@@ -425,6 +444,8 @@ class ItachiViewModel(
 
     fun triggerEmergencyStop() {
         guardian.triggerEmergencyStop()
+        activeProviderRequest?.cancel(CancellationException("Emergency stop activated by owner"))
+        activeProviderRequest = null
         _emergencyStopped.value = true
         _visualState.value = AssistantVisualState.STOPPED
         viewModelScope.launch {

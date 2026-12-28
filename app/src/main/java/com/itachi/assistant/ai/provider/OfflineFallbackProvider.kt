@@ -16,7 +16,7 @@ class OfflineFallbackProvider : AiProvider {
             append("• `list tasks` — view active tasks\n")
             append("• `status` — system & safety status\n")
             append("• `stop` / `resume` — emergency stop toggle\n\n")
-            append("To enable free AI chat, open **Settings**, add a no-cost Gemini, Groq, or OpenRouter API key, and confirm the free-tier checkbox.")
+            append("Remote chat is optional. In **Settings**, configure an exact allowlisted provider model and attest to a no-cost account setup only if you have verified it. ITACHI cannot check or cap provider charges; keep billing disabled and leave uncertain routes off.")
         }
         return AiResponse(
             providerId = ProviderId.OFFLINE,
