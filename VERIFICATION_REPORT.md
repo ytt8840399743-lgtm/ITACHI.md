@@ -1,31 +1,28 @@
-# ITACHI Android — Phase 2 Verification Report
+# ITACHI Android — Phase 3 Verification Report
 
-## Current status
-
-The Phase 2 stabilization source changes on `phase3/voice-intelligence` are not yet verified by the branch workflow. This file will be updated with the final workflow run after tests and APK build complete.
+## Verification status
 
 | Gate | Status | Evidence |
 |---|---|---|
-| Latest remote `main` inspected | Pass | `main` and the local work branch were both at `22baf45b03ba330f8b4e40722f848607f69fd7f3` during this pass. |
-| Branch isolation | Pass | Work is on local `phase3/voice-intelligence`; no direct-main push has been made. |
-| Unit tests on current changes | Pending | No local Gradle/JDK/Android SDK is available; branch GitHub Actions has not yet run. |
-| `assembleDebug` on current changes | Pending | Branch GitHub Actions has not yet run. |
-| APK artifact for current changes | Pending | No branch artifact exists yet. |
-| Physical Android device | Not tested | No device test was performed. |
+| Verified base commit | Pass | `f0ce01785a08b02f2c2ea9d9f5440a21cbacfe07` (`Commit Gradle wrapper and exported Room schema`), CI run `52315929124` succeeded: `testDebugUnitTest` and `assembleDebug`. |
+| Branch isolation | Pass | Work is on `phase3/voice-intelligence-core`, created from `f0ce017`; `main` remains at `22baf45b03ba330f8b4e40722f848607f69fd7f3` and was not modified. |
+| Phase 3 unit tests on branch commit | Pending | Awaiting GitHub Actions run for the pushed `phase3/voice-intelligence-core` commit. |
+| Phase 3 `assembleDebug` on branch commit | Pending | Awaiting GitHub Actions run for the pushed `phase3/voice-intelligence-core` commit. |
+| Fresh `itachi-debug-apk` artifact | Pending | Awaiting GitHub Actions run for the pushed `phase3/voice-intelligence-core` commit. |
+| Phase 2 physical device | Owner-tested | Owner reported installing and manually testing the Phase 2 APK; current interface works correctly. |
+| Phase 3 physical device | Not tested by assistant | Microphone permission, Hindi/English/Hinglish recognition, TTS voice quality, and stop controls require owner testing on a phone. |
 
 ## Source review performed
 
-- Room remains schema version 1, exports its schema, and no longer has a destructive migration fallback.
-- Gemini, Groq, and OpenRouter requests use exact model allowlists. OpenRouter accepts `openrouter/free` only.
-- Gemini authentication is in `x-goog-api-key`; OpenAI-compatible authentication is in the Bearer header. Provider URLs are pinned and redirects are disabled.
-- Provider HTTP response bodies are excluded from displayed and audited errors.
-- HTTP failures, network failures, cooldown recovery, fallback, and cancellation have unit-test coverage added or expanded in source. Results remain pending CI.
-- The workflow now provisions JDK 17, Android command-line tools, Android API 35/build tools 35.0.0, SDK licenses, and Gradle 8.10.2. It generates and uploads an official Gradle wrapper if the repository does not contain one.
-- Settings describes the provider checkbox as owner attestation and states that account billing cannot be inspected or locked by the app.
+- Native Kotlin + Jetpack Compose + Room + Keystore-backed `EncryptedSharedPreferences` architecture is retained, including the five navigation tabs and Sharingan visuals.
+- `SpeechInputManager` checks `RECORD_AUDIO` before creating a recognizer, uses on-device recognition when available on API 31+, maps `SpeechRecognizer` errors to actionable messages, cancels stale sessions, and destroys the recognizer on disposal.
+- `SpeechOutputManager` strips Markdown/URLs, chooses installed Hindi/English voices with a graceful fallback to the engine default, tracks utterance IDs to avoid stale callbacks, stops on demand, and shuts down with the UI.
+- Chat composer requests microphone permission only after an owner tap and confirmation dialog. Text chat works when permission is denied. The mic button reflects `IDLE`/`LISTENING`/`PROCESSING`/`SPEAKING`/`ERROR`; stop controls are available while listening and speaking.
+- Transcripts go through `ItachiViewModel.sendMessage()`; TTS is driven by one-shot `VoiceOutputEvent`s only for `speakResponse = true` requests. `ON_STOP` and disposal cancel speech; emergency stop cancels active voice and provider work. `CancellationException` is rethrown in `sendMessage()`.
+- No recordings, transcripts, or audio are logged or saved by ITACHI. No paid speech API, subscription, background microphone, always-on wake word, screen capture, `AccessibilityService`, or floating overlay is present.
 
-## Known verification limits
+## Verification limits
 
-- No live provider request was made and no API key was used.
-- No Room instrumentation or migration test has yet been run. There is no schema migration in this change; export is enabled for version 1.
-- No phone installation, UI, keyboard, microphone, or TTS test was performed.
-- Provider account billing and free-tier eligibility cannot be verified by this app.
+- CI verifies compilation, JVM unit tests, and debug APK assembly; it does not exercise microphone permission dialogs, speech recognition, or device TTS voices.
+- Live cloud provider calls and provider account billing were not tested; external billing cannot be inspected or locked by this app.
+- Voice availability and Hindi/English voice quality depend on the Android speech services installed on the owner's device.

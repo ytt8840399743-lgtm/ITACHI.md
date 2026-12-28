@@ -8,7 +8,7 @@ The app includes offline command handling, persistent chat/memory/tasks/audit st
 
 The app cannot inspect or control an external provider account's tier, billing, credits, or pricing changes. The Settings attestation is an owner confirmation, not a billing lock or guarantee of INR 0 charges. Keep external billing disabled and verify provider account settings yourself. No paid-model fallback or automatic upgrade is implemented. The offline command engine does not use a remote service.
 
-Phase 3 voice services are not implemented. The existing language preference is only a saved setting at this point. There is no microphone recording, wake-word detection, speech recognition, text-to-speech, screen capture, or accessibility phone control.
+Phase 3 adds optional, user-initiated Android speech input and output using the built-in `SpeechRecognizer` and `TextToSpeech` APIs. Tapping the microphone in Chat requests `RECORD_AUDIO` only after the owner confirms a dialog, starts a single listening session, sends the recognized transcript through the normal `ItachiViewModel.sendMessage()` pipeline, and speaks assistant replies generated for that voice request. The microphone button doubles as a stop control while listening, and a stop control interrupts speech output. Hindi, English (India), and Hinglish follow the existing Settings language preference; available voices depend on the speech services installed on the device. Audio is handled by Android's speech service, may be processed by its network service, and is not saved by ITACHI. Text chat works without microphone permission. There is no always-on wake word, background microphone capture, paid speech API, screen capture, or accessibility phone control.
 
 ## Build and test
 

@@ -2,7 +2,7 @@ name: Android CI Build
 
 on:
   push:
-    branches: [main, phase3/voice-intelligence]
+    branches: [main, phase3/voice-intelligence, phase3/voice-intelligence-core]
   pull_request:
     branches: [main]
   workflow_dispatch:

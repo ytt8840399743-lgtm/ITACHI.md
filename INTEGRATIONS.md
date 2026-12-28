@@ -24,6 +24,6 @@ Model IDs are checked in the provider request layer. OpenRouter does not accept 
 ## Android integrations by phase
 
 - Phase 1/2: Room, Android Keystore-backed encrypted preferences, and OkHttp.
-- Phase 3 (not started): Android `SpeechRecognizer` and `TextToSpeech`, with microphone permission requested only after an owner tap.
+- Phase 3 (implemented on `phase3/voice-intelligence-core`): Android `SpeechRecognizer` and `TextToSpeech`, with runtime `RECORD_AUDIO` requested only after an owner tap and confirmation dialog. Uses installed Android speech services at INR 0 app cost; no paid real-time speech API. Voice availability and language quality depend on the device's installed services and voices.
 - Phase 4 (not started): MediaProjection, AccessibilityService, and floating overlay, each requiring explicit Android permissions.
 - Later phases: Android intents, reminders, and optional export/restore.

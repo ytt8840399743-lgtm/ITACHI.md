@@ -22,6 +22,10 @@ Memory, tasks, chat, and audit are stored in the Room database. Room schema expo
 
 Backups are disabled and the manifest backup rules exclude local app data. The actual behavior should still be verified on Android versions and devices before making stronger device-level claims.
 
-## Future Android permissions
+## Voice permissions and audio privacy
 
-Voice input is not implemented in this Phase 2 work. Phase 3 must request microphone permission only following an owner tap and release speech/TTS resources with the UI lifecycle. Screen capture and accessibility control are not implemented here and require separate explicit OS permission flows.
+- `RECORD_AUDIO` is requested only after the owner taps the microphone and confirms an in-app explanation dialog. Denying it leaves text chat fully functional and shows an actionable error message.
+- Recording is a single foreground `SpeechRecognizer` session initiated by a tap; there is no always-on wake word, background microphone service, or automatic speech capture. The recognizer is cancelled on `ON_STOP` and destroyed when the Chat screen is disposed, and the emergency stop cancels listening and TTS immediately.
+- ITACHI does not record audio to storage, log transcripts, or send audio to a paid speech API. Android's installed speech service handles recognition and may use its network service; this is disclosed in the UI.
+- Assistant replies are spoken only for voice-initiated requests. Markdown and URLs are stripped before TTS, and `TextToSpeech` is shut down with the Chat composition.
+- Screen capture, `AccessibilityService`, and floating overlays are not implemented and require separate explicit permissions and safety review.

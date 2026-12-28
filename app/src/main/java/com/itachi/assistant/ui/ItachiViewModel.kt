@@ -27,11 +27,14 @@ import com.itachi.assistant.data.db.MemoryEntity
 import com.itachi.assistant.data.db.TaskEntity
 import com.itachi.assistant.data.repo.ItachiRepository
 import com.itachi.assistant.data.security.ApiKeyStore
+import com.itachi.assistant.voice.VoiceOutputEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +77,9 @@ class ItachiViewModel(
 
     private val _voiceLanguage = MutableStateFlow(keyStore.getVoiceLanguage())
     val voiceLanguage: StateFlow<VoiceLanguage> = _voiceLanguage.asStateFlow()
+
+    private val _voiceOutputEvents = MutableSharedFlow<VoiceOutputEvent>(extraBufferCapacity = 16)
+    val voiceOutputEvents: SharedFlow<VoiceOutputEvent> = _voiceOutputEvents
 
     private val _activeProviderLabel = MutableStateFlow("Offline Local Engine")
     val activeProviderLabel: StateFlow<String> = _activeProviderLabel.asStateFlow()
@@ -126,271 +132,282 @@ class ItachiViewModel(
         _visualState.value = AssistantVisualState.IDLE
     }
 
-    fun sendMessage(rawText: String) {
+    fun sendMessage(rawText: String, speakResponse: Boolean = false) {
         val text = rawText.trim()
         if (text.isEmpty()) return
 
         viewModelScope.launch {
-            val command = LocalCommandParser.parse(text)
-            if (guardian.isEmergencyStopped() && command !is LocalCommand.Resume) {
-                _statusMessage.value = "Emergency stop active · resume explicitly to send or run commands"
-                return@launch
-            }
-            val correlationId = ItachiRepository.newId("corr")
-            repository.addMessage(role = "user", content = text, provider = "Owner")
-
-            when (command) {
-                is LocalCommand.EmergencyStop -> {
-                    triggerEmergencyStop()
-                    repository.addMessage("assistant", "Emergency stop activated. All actions halted.", "Guardian")
-                    return@launch
-                }
-                is LocalCommand.Resume -> {
-                    resetEmergencyStop()
-                    repository.addMessage("assistant", "Emergency stop cleared. ITACHI resumed.", "Guardian")
-                    return@launch
-                }
-                is LocalCommand.Status -> {
-                    _assistantStatus.value = AssistantStatus.PROCESSING
-                    _statusMessage.value = "Collecting local status"
-                    val memCount = repository.getRecentMemories(100).size
-                    val activeTasks = repository.getActiveTasks().size
-                    val configured = _providerConfigs.value.values
-                        .filter { it.providerId != ProviderId.OFFLINE && it.enabled && it.freeTierConfirmed && it.apiKey.isNotBlank() }
-                        .joinToString(", ") { it.providerId.displayName }
-                        .ifBlank { "None (Offline Local Engine only)" }
-                    val reply = buildString {
-                        append("**ITACHI Status**\n")
-                        append("• Emergency Stop: ${if (guardian.isEmergencyStopped()) "ACTIVE" else "OFF"}\n")
-                        append("• Autonomy Mode: ${_autonomyMode.value.name}\n")
-                        append("• Language: ${_voiceLanguage.value.label}\n")
-                        append("• Paid-model routing: blocked by app policy; provider billing is not visible or controlled here\n")
-                        append("• Memories Stored: $memCount\n")
-                        append("• Active Tasks: $activeTasks\n")
-                        append("• Active Cloud Providers: $configured")
-                    }
-                    repository.addMessage("assistant", reply, "Guardian")
-                    refreshStatusAfterIdle()
-                    return@launch
-                }
-                is LocalCommand.Help -> {
-                    val helpText = buildString {
-                        append("**Offline Commands (INR 0)**\n")
-                        append("• `remember <note>` / `yaad rakho <note>`\n")
-                        append("• `what do you remember` / `kya yaad hai`\n")
-                        append("• `add task <title>`\n")
-                        append("• `list tasks`\n")
-                        append("• `status`\n")
-                        append("• `stop` / `resume`\n\n")
-                        append("Other messages can route to enabled, owner-attested free-tier providers (Gemini → Groq → OpenRouter Free Models Router → Offline). The app cannot verify external billing.")
-                    }
-                    repository.addMessage("assistant", helpText, ProviderId.OFFLINE.displayName)
-                    refreshStatusAfterIdle()
-                    return@launch
-                }
-                is LocalCommand.ListMemories -> {
-                    val list = repository.getRecentMemories(20)
-                    val reply = if (list.isEmpty()) {
-                        "No memories saved yet. Try: `remember my preferred language is Hinglish`"
-                    } else {
-                        "Saved memories (${list.size}):\n" + list.joinToString("\n") { "• [${it.category}] ${it.text}" }
-                    }
-                    repository.addMessage("assistant", reply, "Room Memory")
-                    refreshStatusAfterIdle()
-                    return@launch
-                }
-                is LocalCommand.ListTasks -> {
-                    val list = repository.getActiveTasks()
-                    val reply = if (list.isEmpty()) {
-                        "No active tasks. Try: `add task Test Gemini free API key`"
-                    } else {
-                        "Active tasks (${list.size}):\n" + list.joinToString("\n") { "• [${it.state}] ${it.title}" }
-                    }
-                    repository.addMessage("assistant", reply, "Room Tasks")
-                    refreshStatusAfterIdle()
-                    return@launch
-                }
-                is LocalCommand.Remember -> {
-                    val decision = guardian.evaluate(
-                        ActionProposal(
-                            id = ItachiRepository.newId("prop"),
-                            action = ActionKind.MEMORY_SAVE,
-                            target = "memories",
-                            scope = "local_db",
-                            correlationId = correlationId
-                        ),
-                        _autonomyMode.value
-                    )
-                    when (decision) {
-                        is PermissionDecision.Allowed -> {
-                            repository.saveMemory(command.text, command.category, correlationId)
-                            repository.addMessage("assistant", "Saved to memory (${command.category.name}): \"${command.text}\"", "Room Memory")
-                        }
-                        is PermissionDecision.Denied -> {
-                            repository.logAudit(correlationId, "memory.save", "memories", AuditResult.DENIED, decision.reason)
-                            repository.addMessage("assistant", "Blocked: ${decision.reason}", "Guardian")
-                        }
-                        is PermissionDecision.ApprovalRequired -> {
-                            repository.logAudit(correlationId, "memory.save", "memories", AuditResult.APPROVAL_REQUESTED, decision.reason)
-                            repository.addMessage("assistant", "Approval needed (${_autonomyMode.value.name} mode): ${decision.reason}", "Guardian")
-                        }
-                    }
-                    refreshStatusAfterIdle()
-                    return@launch
-                }
-                is LocalCommand.AddTask -> {
-                    val decision = guardian.evaluate(
-                        ActionProposal(
-                            id = ItachiRepository.newId("prop"),
-                            action = ActionKind.TASK_CREATE,
-                            target = "tasks",
-                            scope = "local_db",
-                            correlationId = correlationId
-                        ),
-                        _autonomyMode.value
-                    )
-                    when (decision) {
-                        is PermissionDecision.Allowed -> {
-                            repository.createTask(command.title, correlationId = correlationId)
-                            repository.addMessage("assistant", "Task added: \"${command.title}\"", "Room Tasks")
-                        }
-                        is PermissionDecision.Denied -> {
-                            repository.logAudit(correlationId, "task.create", "tasks", AuditResult.DENIED, decision.reason)
-                            repository.addMessage("assistant", "Blocked: ${decision.reason}", "Guardian")
-                        }
-                        is PermissionDecision.ApprovalRequired -> {
-                            repository.logAudit(correlationId, "task.create", "tasks", AuditResult.APPROVAL_REQUESTED, decision.reason)
-                            repository.addMessage("assistant", "Approval needed (${_autonomyMode.value.name} mode): ${decision.reason}", "Guardian")
-                        }
-                    }
-                    refreshStatusAfterIdle()
-                    return@launch
-                }
-                LocalCommand.None -> Unit
-            }
-
-            // Route to AI providers (guarded by Guardian)
-            val decision = guardian.evaluate(
-                ActionProposal(
-                    id = ItachiRepository.newId("prop"),
-                    action = ActionKind.PROVIDER_CALL,
-                    target = "ai_router",
-                    scope = "free_tier_chat",
-                    correlationId = correlationId
-                ),
-                _autonomyMode.value
-            )
-            if (decision is PermissionDecision.Denied) {
-                repository.logAudit(correlationId, "provider.call", "ai_router", AuditResult.DENIED, decision.reason)
-                repository.addMessage("assistant", decision.reason, "Guardian")
-                refreshStatusAfterIdle(lastError = decision.reason)
-                return@launch
-            }
-
-            _visualState.value = AssistantVisualState.THINKING
-            _assistantStatus.value = AssistantStatus.THINKING
-            _statusMessage.value = "Routing request"
             try {
-                val recentMemories = repository.getRecentMemories(8)
-                val recentHistory = repository.getRecentMessages(8)
-                    .filter { it.role == "user" || it.role == "assistant" }
-                    .dropLast(1) // Exclude current user message
-                    .map { AiTurn(it.role, it.content) }
+                val command = LocalCommandParser.parse(text)
+                if (guardian.isEmergencyStopped() && command !is LocalCommand.Resume) {
+                    _statusMessage.value = "Emergency stop active · resume explicitly to send or run commands"
+                    return@launch
+                }
+                val correlationId = ItachiRepository.newId("corr")
+                repository.addMessage(role = "user", content = text, provider = "Owner")
 
-                val systemPrompt = buildString {
-                    append("You are ITACHI, a concise, helpful Android-native personal AI assistant. ")
-                    append("Preferred user language: ${_voiceLanguage.value.label}. ")
-                    append("Respond naturally in English, Hindi, or Hinglish matching the user's style. ")
-                    append("Never invent actions you did not perform. ITACHI blocks paid-model routing but cannot verify or cap external provider charges.")
-                    if (recentMemories.isNotEmpty()) {
-                        append("\n\nOwner's saved memories:\n")
-                        recentMemories.forEach { append("- [${it.category}] ${it.text}\n") }
+                when (command) {
+                    is LocalCommand.EmergencyStop -> {
+                        triggerEmergencyStop()
+                        addAssistantMessage("Emergency stop activated. All actions halted.", "Guardian", speakResponse)
+                        return@launch
                     }
-                }
-
-                _assistantStatus.value = AssistantStatus.PROCESSING
-                _statusMessage.value = "Waiting for provider response"
-
-                currentCoroutineContext().ensureActive()
-                if (guardian.isEmergencyStopped()) throw CancellationException("Emergency stop active")
-                val requestJob = currentCoroutineContext()[Job]
-                activeProviderRequest = requestJob
-                val response = try {
-                    router.route(
-                        request = AiRequest(
-                            systemPrompt = systemPrompt,
-                            history = recentHistory,
-                            userMessage = text
-                        ),
-                        configLookup = { keyStore.getProviderConfig(it) },
-                        onAttemptFailed = { providerId, msg ->
-                            repository.logAudit(
-                                correlationId = correlationId,
-                                action = "provider.fallback",
-                                target = providerId.name,
-                                result = AuditResult.FAILED,
-                                evidence = msg.take(220)
-                            )
+                    is LocalCommand.Resume -> {
+                        resetEmergencyStop()
+                        addAssistantMessage("Emergency stop cleared. ITACHI resumed.", "Guardian", speakResponse)
+                        return@launch
+                    }
+                    is LocalCommand.Status -> {
+                        _assistantStatus.value = AssistantStatus.PROCESSING
+                        _statusMessage.value = "Collecting local status"
+                        val memCount = repository.getRecentMemories(100).size
+                        val activeTasks = repository.getActiveTasks().size
+                        val configured = _providerConfigs.value.values
+                            .filter { it.providerId != ProviderId.OFFLINE && it.enabled && it.freeTierConfirmed && it.apiKey.isNotBlank() }
+                            .joinToString(", ") { it.providerId.displayName }
+                            .ifBlank { "None (Offline Local Engine only)" }
+                        val reply = buildString {
+                            append("**ITACHI Status**\n")
+                            append("• Emergency Stop: ${if (guardian.isEmergencyStopped()) "ACTIVE" else "OFF"}\n")
+                            append("• Autonomy Mode: ${_autonomyMode.value.name}\n")
+                            append("• Language: ${_voiceLanguage.value.label}\n")
+                            append("• Paid-model routing: blocked by app policy; provider billing is not visible or controlled here\n")
+                            append("• Memories Stored: $memCount\n")
+                            append("• Active Tasks: $activeTasks\n")
+                            append("• Active Cloud Providers: $configured")
                         }
-                    )
-                } finally {
-                    if (activeProviderRequest === requestJob) activeProviderRequest = null
+                        addAssistantMessage(reply, "Guardian", speakResponse)
+                        refreshStatusAfterIdle()
+                        return@launch
+                    }
+                    is LocalCommand.Help -> {
+                        val helpText = buildString {
+                            append("**Offline Commands (INR 0)**\n")
+                            append("• `remember <note>` / `yaad rakho <note>`\n")
+                            append("• `what do you remember` / `kya yaad hai`\n")
+                            append("• `add task <title>`\n")
+                            append("• `list tasks`\n")
+                            append("• `status`\n")
+                            append("• `stop` / `resume`\n\n")
+                            append("Other messages can route to enabled, owner-attested free-tier providers (Gemini → Groq → OpenRouter Free Models Router → Offline). The app cannot verify external billing.")
+                        }
+                        addAssistantMessage(helpText, ProviderId.OFFLINE.displayName, speakResponse)
+                        refreshStatusAfterIdle()
+                        return@launch
+                    }
+                    is LocalCommand.ListMemories -> {
+                        val list = repository.getRecentMemories(20)
+                        val reply = if (list.isEmpty()) {
+                            "No memories saved yet. Try: `remember my preferred language is Hinglish`"
+                        } else {
+                            "Saved memories (${list.size}):\n" + list.joinToString("\n") { "• [${it.category}] ${it.text}" }
+                        }
+                        addAssistantMessage(reply, "Room Memory", speakResponse)
+                        refreshStatusAfterIdle()
+                        return@launch
+                    }
+                    is LocalCommand.ListTasks -> {
+                        val list = repository.getActiveTasks()
+                        val reply = if (list.isEmpty()) {
+                            "No active tasks. Try: `add task Test Gemini free API key`"
+                        } else {
+                            "Active tasks (${list.size}):\n" + list.joinToString("\n") { "• [${it.state}] ${it.title}" }
+                        }
+                        addAssistantMessage(reply, "Room Tasks", speakResponse)
+                        refreshStatusAfterIdle()
+                        return@launch
+                    }
+                    is LocalCommand.Remember -> {
+                        val decision = guardian.evaluate(
+                            ActionProposal(
+                                id = ItachiRepository.newId("prop"),
+                                action = ActionKind.MEMORY_SAVE,
+                                target = "memories",
+                                scope = "local_db",
+                                correlationId = correlationId
+                            ),
+                            _autonomyMode.value
+                        )
+                        when (decision) {
+                            is PermissionDecision.Allowed -> {
+                                repository.saveMemory(command.text, command.category, correlationId)
+                                addAssistantMessage("Saved to memory (${command.category.name}): \"${command.text}\"", "Room Memory", speakResponse)
+                            }
+                            is PermissionDecision.Denied -> {
+                                repository.logAudit(correlationId, "memory.save", "memories", AuditResult.DENIED, decision.reason)
+                                addAssistantMessage("Blocked: ${decision.reason}", "Guardian", speakResponse)
+                            }
+                            is PermissionDecision.ApprovalRequired -> {
+                                repository.logAudit(correlationId, "memory.save", "memories", AuditResult.APPROVAL_REQUESTED, decision.reason)
+                                addAssistantMessage("Approval needed (${_autonomyMode.value.name} mode): ${decision.reason}", "Guardian", speakResponse)
+                            }
+                        }
+                        refreshStatusAfterIdle()
+                        return@launch
+                    }
+                    is LocalCommand.AddTask -> {
+                        val decision = guardian.evaluate(
+                            ActionProposal(
+                                id = ItachiRepository.newId("prop"),
+                                action = ActionKind.TASK_CREATE,
+                                target = "tasks",
+                                scope = "local_db",
+                                correlationId = correlationId
+                            ),
+                            _autonomyMode.value
+                        )
+                        when (decision) {
+                            is PermissionDecision.Allowed -> {
+                                repository.createTask(command.title, correlationId = correlationId)
+                                addAssistantMessage("Task added: \"${command.title}\"", "Room Tasks", speakResponse)
+                            }
+                            is PermissionDecision.Denied -> {
+                                repository.logAudit(correlationId, "task.create", "tasks", AuditResult.DENIED, decision.reason)
+                                addAssistantMessage("Blocked: ${decision.reason}", "Guardian", speakResponse)
+                            }
+                            is PermissionDecision.ApprovalRequired -> {
+                                repository.logAudit(correlationId, "task.create", "tasks", AuditResult.APPROVAL_REQUESTED, decision.reason)
+                                addAssistantMessage("Approval needed (${_autonomyMode.value.name} mode): ${decision.reason}", "Guardian", speakResponse)
+                            }
+                        }
+                        refreshStatusAfterIdle()
+                        return@launch
+                    }
+                    LocalCommand.None -> Unit
                 }
 
-                _activeProviderLabel.value = "${response.providerId.displayName} (${response.model})"
-                val content = if (response.fallbackNote != null && response.providerId != ProviderId.OFFLINE) {
-                    "${response.text}\n\n_(${response.fallbackNote})_"
-                } else {
-                    response.text
-                }
-                repository.addMessage("assistant", content, "${response.providerId.displayName} · ${response.model}")
-                repository.logAudit(
-                    correlationId = correlationId,
-                    action = "provider.call",
-                    target = response.providerId.name,
-                    result = AuditResult.SUCCESS,
-                    evidence = "Responded using ${response.model}"
+                // Route to AI providers (guarded by Guardian)
+                val decision = guardian.evaluate(
+                    ActionProposal(
+                        id = ItachiRepository.newId("prop"),
+                        action = ActionKind.PROVIDER_CALL,
+                        target = "ai_router",
+                        scope = "free_tier_chat",
+                        correlationId = correlationId
+                    ),
+                    _autonomyMode.value
                 )
+                if (decision is PermissionDecision.Denied) {
+                    repository.logAudit(correlationId, "provider.call", "ai_router", AuditResult.DENIED, decision.reason)
+                    addAssistantMessage(decision.reason, "Guardian", speakResponse)
+                    refreshStatusAfterIdle(lastError = decision.reason)
+                    return@launch
+                }
 
-                // Reflect real outcome: offline fallback means no cloud provider was actually used.
-                if (response.providerId == ProviderId.OFFLINE) {
-                    val hadCloudConfigured = hasConfiguredCloudProvider()
-                    if (hadCloudConfigured) {
-                        refreshStatusAfterIdle(lastError = "Cloud providers failed; offline fallback used")
+                _visualState.value = AssistantVisualState.THINKING
+                _assistantStatus.value = AssistantStatus.THINKING
+                _statusMessage.value = "Routing request"
+                try {
+                    val recentMemories = repository.getRecentMemories(8)
+                    val recentHistory = repository.getRecentMessages(8)
+                        .filter { it.role == "user" || it.role == "assistant" }
+                        .dropLast(1) // Exclude current user message
+                        .map { AiTurn(it.role, it.content) }
+
+                    val systemPrompt = buildString {
+                        append("You are ITACHI, a concise, helpful Android-native personal AI assistant. ")
+                        append("Preferred user language: ${_voiceLanguage.value.label}. ")
+                        append("Respond naturally in English, Hindi, or Hinglish matching the user's style. ")
+                        append("Never invent actions you did not perform. ITACHI blocks paid-model routing but cannot verify or cap external provider charges.")
+                        if (recentMemories.isNotEmpty()) {
+                            append("\n\nOwner's saved memories:\n")
+                            recentMemories.forEach { append("- [${it.category}] ${it.text}\n") }
+                        }
+                    }
+
+                    _assistantStatus.value = AssistantStatus.PROCESSING
+                    _statusMessage.value = "Waiting for provider response"
+
+                    currentCoroutineContext().ensureActive()
+                    if (guardian.isEmergencyStopped()) throw CancellationException("Emergency stop active")
+                    val requestJob = currentCoroutineContext()[Job]
+                    activeProviderRequest = requestJob
+                    val response = try {
+                        router.route(
+                            request = AiRequest(
+                                systemPrompt = systemPrompt,
+                                history = recentHistory,
+                                userMessage = text
+                            ),
+                            configLookup = { keyStore.getProviderConfig(it) },
+                            onAttemptFailed = { providerId, msg ->
+                                repository.logAudit(
+                                    correlationId = correlationId,
+                                    action = "provider.fallback",
+                                    target = providerId.name,
+                                    result = AuditResult.FAILED,
+                                    evidence = msg.take(220)
+                                )
+                            }
+                        )
+                    } finally {
+                        if (activeProviderRequest === requestJob) activeProviderRequest = null
+                    }
+
+                    _activeProviderLabel.value = "${response.providerId.displayName} (${response.model})"
+                    val content = if (response.fallbackNote != null && response.providerId != ProviderId.OFFLINE) {
+                        "${response.text}\n\n_(${response.fallbackNote})_"
                     } else {
-                        _assistantStatus.value = AssistantStatus.OFFLINE
-                        _statusMessage.value = "Offline local mode (no cloud provider configured)"
+                        response.text
+                    }
+                    addAssistantMessage(content, "${response.providerId.displayName} · ${response.model}", speakResponse)
+                    repository.logAudit(
+                        correlationId = correlationId,
+                        action = "provider.call",
+                        target = response.providerId.name,
+                        result = AuditResult.SUCCESS,
+                        evidence = "Responded using ${response.model}"
+                    )
+
+                    // Reflect real outcome: offline fallback means no cloud provider was actually used.
+                    if (response.providerId == ProviderId.OFFLINE) {
+                        val hadCloudConfigured = hasConfiguredCloudProvider()
+                        if (hadCloudConfigured) {
+                            refreshStatusAfterIdle(lastError = "Cloud providers failed; offline fallback used")
+                        } else {
+                            _assistantStatus.value = AssistantStatus.OFFLINE
+                            _statusMessage.value = "Offline local mode (no cloud provider configured)"
+                            _visualState.value = AssistantVisualState.IDLE
+                        }
+                    } else {
+                        _assistantStatus.value = AssistantStatus.ONLINE
+                        _statusMessage.value = "Last response: ${response.providerId.displayName}"
                         _visualState.value = AssistantVisualState.IDLE
                     }
-                } else {
-                    _assistantStatus.value = AssistantStatus.ONLINE
-                    _statusMessage.value = "Last response: ${response.providerId.displayName}"
-                    _visualState.value = AssistantVisualState.IDLE
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    repository.logAudit(
+                        correlationId = correlationId,
+                        action = "provider.call",
+                        target = "ai_router",
+                        result = AuditResult.FAILED,
+                        evidence = "Request failed after provider fallback."
+                    )
+                    addAssistantMessage(
+                        "I couldn't complete that request. The configured providers may be unavailable; try again later or use an offline command.",
+                        "System",
+                        speakResponse
+                    )
+                    refreshStatusAfterIdle(lastError = "Request failed · offline commands remain available")
+                } finally {
+                    if (guardian.isEmergencyStopped()) {
+                        _assistantStatus.value = AssistantStatus.OFFLINE
+                        _statusMessage.value = "Emergency stop active"
+                        _visualState.value = AssistantVisualState.STOPPED
+                    }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                repository.logAudit(
-                    correlationId = correlationId,
-                    action = "provider.call",
-                    target = "ai_router",
-                    result = AuditResult.FAILED,
-                    evidence = "Request failed after provider fallback."
-                )
-                repository.addMessage(
-                    "assistant",
-                    "I couldn't complete that request. The configured providers may be unavailable; try again later or use an offline command.",
-                    "System"
-                )
-                refreshStatusAfterIdle(lastError = "Request failed · offline commands remain available")
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } finally {
-                if (guardian.isEmergencyStopped()) {
-                    _assistantStatus.value = AssistantStatus.OFFLINE
-                    _statusMessage.value = "Emergency stop active"
-                    _visualState.value = AssistantVisualState.STOPPED
-                }
+                if (speakResponse) _voiceOutputEvents.tryEmit(VoiceOutputEvent.RequestFinished)
             }
         }
+    }
+
+    private suspend fun addAssistantMessage(content: String, provider: String, speakResponse: Boolean) {
+        repository.addMessage("assistant", content, provider)
+        if (speakResponse) _voiceOutputEvents.tryEmit(VoiceOutputEvent.Speak(content))
     }
 
     fun addMemory(text: String, category: MemoryCategory = MemoryCategory.NOTE) {

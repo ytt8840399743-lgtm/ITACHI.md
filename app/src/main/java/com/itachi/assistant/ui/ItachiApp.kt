@@ -1,6 +1,10 @@
 package com.itachi.assistant.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -40,6 +44,7 @@ import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Security
@@ -48,6 +53,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -69,10 +75,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -83,6 +92,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -91,6 +101,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.itachi.assistant.core.model.AssistantStatus
 import com.itachi.assistant.core.model.AssistantVisualState
 import com.itachi.assistant.core.model.AutonomyMode
@@ -105,6 +119,15 @@ import com.itachi.assistant.data.db.MemoryEntity
 import com.itachi.assistant.data.db.TaskEntity
 import com.itachi.assistant.ui.components.SharinganOrb
 import com.itachi.assistant.ui.theme.ItachiColors
+import com.itachi.assistant.voice.RecognitionErrorMessages
+import com.itachi.assistant.voice.RecognitionFailure
+import com.itachi.assistant.voice.SpeechInputManager
+import com.itachi.assistant.voice.SpeechOutputManager
+import com.itachi.assistant.voice.VoiceOutputEvent
+import com.itachi.assistant.voice.VoicePhase
+import com.itachi.assistant.voice.VoiceSignal
+import com.itachi.assistant.voice.VoiceStateMachine
+import com.itachi.assistant.voice.VoiceUiState
 
 private enum class ItachiTab(val label: String, val icon: ImageVector) {
     CHAT("Chat", Icons.Default.ChatBubble),
@@ -335,10 +358,89 @@ private fun ChatScreen(
     keyboardVisible: Boolean
 ) {
     val messages by viewModel.messages.collectAsState()
+    val language by viewModel.voiceLanguage.collectAsState()
     var input by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val voiceState = remember { mutableStateOf(VoiceUiState()) }
+    val currentLanguage by rememberUpdatedState(language)
+    var showMicPermissionInfo by remember { mutableStateOf(false) }
     val isBusy = status == AssistantStatus.THINKING || status == AssistantStatus.PROCESSING
+
+    val speechOutput = remember(context, viewModel) {
+        SpeechOutputManager(context) { signal ->
+            voiceState.value = VoiceStateMachine.reduce(voiceState.value, signal)
+        }
+    }
+    val speechInput = remember(context, viewModel) {
+        SpeechInputManager(
+            context = context,
+            onSignal = { signal -> voiceState.value = VoiceStateMachine.reduce(voiceState.value, signal) },
+            onResult = { transcript ->
+                voiceState.value = VoiceStateMachine.reduce(voiceState.value, VoiceSignal.Processing)
+                viewModel.sendMessage(transcript, speakResponse = true)
+            }
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            speechInput.start(currentLanguage)
+        } else {
+            voiceState.value = VoiceStateMachine.reduce(
+                voiceState.value,
+                VoiceSignal.Error(RecognitionErrorMessages.messageFor(RecognitionFailure.PERMISSION))
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, speechInput, speechOutput) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                speechInput.cancel()
+                speechOutput.stop()
+                voiceState.value = VoiceStateMachine.reduce(voiceState.value, VoiceSignal.Stopped)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            speechInput.release()
+            speechOutput.shutdown()
+        }
+    }
+
+    LaunchedEffect(viewModel, speechOutput, lifecycleOwner) {
+        var responseWillSpeak = false
+        viewModel.voiceOutputEvents.collect { event ->
+            when (event) {
+                is VoiceOutputEvent.Speak -> {
+                    responseWillSpeak = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                        speechOutput.speak(event.text, currentLanguage)
+                    if (!responseWillSpeak && voiceState.value.phase != VoicePhase.ERROR) {
+                        voiceState.value = VoiceStateMachine.reduce(voiceState.value, VoiceSignal.Completed)
+                    }
+                }
+                VoiceOutputEvent.RequestFinished -> {
+                    if (!responseWillSpeak && voiceState.value.phase != VoicePhase.ERROR) {
+                        voiceState.value = VoiceStateMachine.reduce(voiceState.value, VoiceSignal.Completed)
+                    }
+                    responseWillSpeak = false
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(emergencyStopped) {
+        if (emergencyStopped) {
+            speechInput.cancel()
+            speechOutput.stop()
+            voiceState.value = VoiceStateMachine.reduce(voiceState.value, VoiceSignal.Stopped)
+        }
+    }
 
     // Keep the latest message visible when messages arrive or the keyboard resizes the view.
     LaunchedEffect(messages.size, keyboardVisible, isBusy) {
@@ -406,6 +508,42 @@ private fun ChatScreen(
                         colors = itachiTextFieldColors()
                     )
                     Spacer(modifier = Modifier.width(10.dp))
+                    val canStartVoice = !isBusy && !emergencyStopped && voiceState.value.phase != VoicePhase.PROCESSING
+                    IconButton(
+                        onClick = {
+                            when (voiceState.value.phase) {
+                                VoicePhase.LISTENING -> speechInput.cancel()
+                                VoicePhase.SPEAKING -> speechOutput.stop()
+                                else -> {
+                                    if (!canStartVoice) return@IconButton
+                                    focusManager.clearFocus(force = true)
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        speechInput.start(currentLanguage)
+                                    } else {
+                                        showMicPermissionInfo = true
+                                    }
+                                }
+                            }
+                        },
+                        enabled = voiceState.value.phase == VoicePhase.LISTENING ||
+                            voiceState.value.phase == VoicePhase.SPEAKING || canStartVoice,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .semantics {
+                                contentDescription = when (voiceState.value.phase) {
+                                    VoicePhase.LISTENING -> "Stop listening"
+                                    VoicePhase.SPEAKING -> "Stop speaking"
+                                    VoicePhase.PROCESSING -> "Processing voice message"
+                                    else -> "Start voice input"
+                                }
+                            }
+                    ) {
+                        Icon(
+                            imageVector = if (voiceState.value.phase == VoicePhase.LISTENING) Icons.Default.Stop else Icons.Default.Mic,
+                            contentDescription = null,
+                            tint = if (voiceState.value.phase == VoicePhase.LISTENING) ItachiColors.CrimsonGlow else ItachiColors.PurpleSoft
+                        )
+                    }
                     val canSend = input.isNotBlank() && !isBusy && !emergencyStopped
                     Box(
                         modifier = Modifier
@@ -444,9 +582,78 @@ private fun ChatScreen(
                         }
                     }
                 }
+                if (voiceState.value.phase != VoicePhase.IDLE) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                            .semantics { contentDescription = voiceStatusLabel(voiceState.value) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (voiceState.value.phase == VoicePhase.LISTENING || voiceState.value.phase == VoicePhase.PROCESSING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                color = if (voiceState.value.phase == VoicePhase.LISTENING) ItachiColors.CrimsonGlow else ItachiColors.PurpleSoft,
+                                strokeWidth = 2.dp
+                            )
+                        }
+                        Text(
+                            text = voiceStatusLabel(voiceState.value),
+                            color = if (voiceState.value.phase == VoicePhase.ERROR) ItachiColors.Error else ItachiColors.TextMuted,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        if (voiceState.value.phase == VoicePhase.SPEAKING) {
+                            IconButton(
+                                onClick = { speechOutput.stop() },
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .semantics { contentDescription = "Stop speaking" }
+                            ) {
+                                Icon(Icons.Default.Stop, contentDescription = null, tint = ItachiColors.CrimsonGlow)
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "Tap the mic to speak. Android speech services may process audio using their network service.",
+                    color = ItachiColors.TextMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 7.dp)
+                )
             }
         }
     }
+
+    if (showMicPermissionInfo) {
+        AlertDialog(
+            onDismissRequest = { showMicPermissionInfo = false },
+            title = { Text("Allow voice input?") },
+            text = {
+                Text("ITACHI uses the microphone only after you tap the mic. Audio is handled by Android's installed speech service, which may use its network service. ITACHI does not save microphone recordings. Text chat works without this permission.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showMicPermissionInfo = false
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMicPermissionInfo = false }) { Text("Not now") }
+            },
+            containerColor = ItachiColors.Surface,
+            titleContentColor = ItachiColors.TextPrimary,
+            textContentColor = ItachiColors.TextSecondary
+        )
+    }
+}
+
+private fun voiceStatusLabel(state: VoiceUiState): String = when (state.phase) {
+    VoicePhase.IDLE -> "Voice idle"
+    VoicePhase.LISTENING -> "Listening · tap the microphone to stop"
+    VoicePhase.PROCESSING -> "Processing voice message"
+    VoicePhase.SPEAKING -> "ITACHI is speaking · tap stop to interrupt"
+    VoicePhase.ERROR -> state.message ?: "Voice unavailable · text chat is still available"
 }
 
 @Composable
