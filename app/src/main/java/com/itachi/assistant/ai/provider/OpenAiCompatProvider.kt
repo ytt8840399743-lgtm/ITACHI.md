@@ -81,7 +81,7 @@ class OpenAiCompatProvider(
                 builder.header("X-Title", "ITACHI Android")
             }
 
-            client.newCall(builder.build()).awaitResponse().use { resp ->
+            return client.newCall(builder.build()).awaitResponse().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     throw ProviderException(

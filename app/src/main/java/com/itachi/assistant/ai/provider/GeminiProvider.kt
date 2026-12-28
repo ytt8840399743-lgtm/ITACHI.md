@@ -78,7 +78,7 @@ class GeminiProvider(
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
-            client.newCall(httpReq).awaitResponse().use { resp ->
+            return client.newCall(httpReq).awaitResponse().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     throw ProviderException(
