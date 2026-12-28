@@ -6,9 +6,9 @@
 |---|---|---|
 | Verified base commit | Pass | `f0ce01785a08b02f2c2ea9d9f5440a21cbacfe07` (`Commit Gradle wrapper and exported Room schema`), CI run `52315929124` succeeded: `testDebugUnitTest` and `assembleDebug`. |
 | Branch isolation | Pass | Work is on `phase3/voice-intelligence-core`, created from `f0ce017`; `main` remains at `22baf45b03ba330f8b4e40722f848607f69fd7f3` and was not modified. |
-| Phase 3 unit tests on branch commit | Pending | Awaiting GitHub Actions run for the pushed `phase3/voice-intelligence-core` commit. |
-| Phase 3 `assembleDebug` on branch commit | Pending | Awaiting GitHub Actions run for the pushed `phase3/voice-intelligence-core` commit. |
-| Fresh `itachi-debug-apk` artifact | Pending | Awaiting GitHub Actions run for the pushed `phase3/voice-intelligence-core` commit. |
+| Phase 3 unit tests on branch commit | Pass | `./gradlew testDebugUnitTest --no-daemon --stacktrace` succeeded in run `52356424955` on `50f4907e1678321d66577eb92a8779166fb06a1d` ([workflow run](https://github.com/ytt8840399743-lgtm/ITACHI.md/actions/runs/52356424955)). |
+| Phase 3 `assembleDebug` on branch commit | Pass | `./gradlew assembleDebug --no-daemon --stacktrace` succeeded in the same run `52356424955`. |
+| Fresh `itachi-debug-apk` artifact | Pass | [`itachi-debug-apk`](https://api.github.com/repos/ytt8840399743-lgtm/ITACHI.md/actions/artifacts/18076645513/zip), 17,933,704 bytes, produced by run `52356424955` (distinct from the 17,903,202-byte base artifact `18057258907`). |
 | Phase 2 physical device | Owner-tested | Owner reported installing and manually testing the Phase 2 APK; current interface works correctly. |
 | Phase 3 physical device | Not tested by assistant | Microphone permission, Hindi/English/Hinglish recognition, TTS voice quality, and stop controls require owner testing on a phone. |
 

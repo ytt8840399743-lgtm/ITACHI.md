@@ -5,7 +5,7 @@
 | 0 | Research, source audit, Android architecture | Completed; project documentation is in the repository. |
 | 1 | Functional AI brain, provider routing, memory | Implemented; Android CI has passed on the current `main` history. Live provider calls and physical-device behavior are not verified by CI. |
 | 2 | Android interface and optical animations | Completed on `main` at `22baf45` with verified CI, and stabilized on base commit `f0ce017` with verified CI (`52315929124`). |
-| 3 | Voice intelligence | Implemented on `phase3/voice-intelligence-core`: foreground tap-to-speak `SpeechRecognizer`, runtime microphone permission, and assistant-reply `TextToSpeech`. No always-on wake word or paid real-time API. Physical-device verification remains with the owner. |
+| 3 | Voice intelligence | Implemented on `phase3/voice-intelligence-core` and verified by CI run `52356424955`: foreground tap-to-speak `SpeechRecognizer`, runtime microphone permission, and assistant-reply `TextToSpeech`. No always-on wake word or paid real-time API. Physical-device verification remains with the owner. |
 | 4 | Screen understanding and computer use | Not started; requires explicit Android system permissions and a separate safety review. The floating overlay belongs here, not in Phase 2 or Phase 3. |
 | 5 | Memory and integrations | Planned. |
 | 6 | Proactive and autonomous intelligence | Planned. |

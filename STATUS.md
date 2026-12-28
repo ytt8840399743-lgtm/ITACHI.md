@@ -3,7 +3,7 @@
 - **Updated:** 2026-12-28
 - **Work branch:** `phase3/voice-intelligence-core` (based on verified `f0ce01785a08b02f2c2ea9d9f5440a21cbacfe07`; `main` untouched)
 - **Phase 2 status:** Completed and verified on `main` (`22baf45`) and on the Phase 3 base commit (`f0ce017`, CI run `52315929124`).
-- **Phase 3 status:** Implemented on `phase3/voice-intelligence-core`; automated CI verification is recorded in [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md).
+- **Phase 3 status:** Implemented on `phase3/voice-intelligence-core` at `50f4907`; `testDebugUnitTest`, `assembleDebug`, and a fresh `itachi-debug-apk` passed in CI run `52356424955`. See [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md).
 - **Physical-device verification:** Phase 2 UI was manually installed and tested by the owner; Phase 3 microphone/TTS behavior on a physical phone has not been performed by the assistant.
 - **Spending:** No paid service, speech API, subscription, or model fallback is configured by the app. External account billing cannot be inspected or locked by ITACHI.
 
